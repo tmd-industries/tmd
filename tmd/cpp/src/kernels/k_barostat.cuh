@@ -50,7 +50,7 @@ void __global__ k_rescale_positions(
   RealType center_z =
       box[system_idx * 9 + 2 * 3 + 2] * static_cast<RealType>(0.5);
 
-  RealType scale = *length_scale;
+  RealType scale = length_scale[system_idx];
   if (idx == 0) {
     if (SCALE_X) {
       scaled_box[system_idx * 9 + 0 * 3 + 0] =
