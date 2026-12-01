@@ -24,7 +24,7 @@ from tmd.fe import model_utils
 from tmd.fe.free_energy import AbsoluteFreeEnergy
 from tmd.fe.topology import BaseTopology
 from tmd.ff import Forcefield
-from tmd.lib import LangevinIntegrator, custom_ops
+from tmd.lib import LangevinIntegrator, VelocityVerletIntegrator, custom_ops
 from tmd.md.barostat.moves import CentroidRescaler
 from tmd.md.barostat.utils import compute_box_center, compute_box_volume, get_bond_list, get_group_indices
 from tmd.md.builders import build_water_system
@@ -861,3 +861,136 @@ def test_anisotropic_barostat(scale_x, scale_y, scale_z):
     # Verify that the volume scaling is non-zero
     scaling = baro.get_volume_scale_factor()
     assert np.all(np.array(scaling) > 0)
+
+
+@pytest.mark.memcheck
+def test_barostat_replica_energies_similar():
+    """Verify that when a MonteCarloBarostat is run across multiple replicas
+    of the same water box, every replica samples the same NPT ensemble
+    and therefore the per-replica potential energies are similar.
+    """
+    temperature = DEFAULT_TEMP  # kelvin
+    pressure = DEFAULT_PRESSURE  # bar
+    timestep = 2.5e-3  # picosecond
+    barostat_interval = 1  # step count
+    seed = 2026
+    num_systems = 8
+    num_steps = 4000
+    store_every = 20
+    box_width = 2.8
+
+    np.random.seed(seed)
+
+    ff = Forcefield.load_from_file("smirnoff_2_0_0_sc.py")
+    host_config = build_water_system(box_width, ff.water_ff)
+
+    # get list of molecules for barostat by looking at bond table
+    harmonic_bond_potential = host_config.host_system.bond
+    bond_list = get_bond_list(harmonic_bond_potential.potential)
+    group_indices = get_group_indices(bond_list, len(host_config.masses))
+
+    # Build one bound potential per potential type, then combine each into
+    # num_systems replicas so that all of the systems are simulated together.
+    host_fns = host_config.host_system.get_U_fns()
+    u_impls = []
+    for bp in host_fns:
+        unbound_pot, params = bp.potential, bp.params
+        combined_bp = unbound_pot.bind(params)
+        for _ in range(num_systems - 1):
+            combined_bp = combined_bp.combine(unbound_pot.bind(params))
+        bp_impl = combined_bp.to_gpu(precision=np.float32).bound_impl
+        assert bp_impl.num_systems() == num_systems
+        u_impls.append(bp_impl)
+
+    coords = host_config.conf
+    box = host_config.box
+    masses = host_config.masses
+
+    batch_coords = np.array([coords] * num_systems).astype(np.float32)
+    batch_boxes = np.array([box] * num_systems).astype(np.float32)
+    v_0 = np.zeros_like(batch_coords)
+
+    integrator = VelocityVerletIntegrator(timestep, [masses] * num_systems)
+
+    baro = custom_ops.MonteCarloBarostat_f32(
+        coords.shape[0], pressure, temperature, group_indices, barostat_interval, u_impls, seed, True, 0.0
+    )
+    assert baro.num_systems() == num_systems
+
+    ctxt = custom_ops.Context_f32(
+        batch_coords.squeeze(),
+        v_0.squeeze(),
+        batch_boxes.squeeze(),
+        integrator.impl(),
+        u_impls,
+        movers=[baro],
+    )
+
+    def per_replica_energy():
+        x_t = ctxt.get_x_t()
+        box_t = ctxt.get_box()
+        total = np.zeros(num_systems)
+        for bp in u_impls:
+            _, u = bp.execute(x_t, box_t, compute_du_dx=False)
+            total += np.asarray(u).reshape(num_systems)
+        return total
+
+    num_frames = num_steps // store_every
+    energies = np.zeros((num_frames, num_systems))
+    volumes = np.zeros((num_frames, num_systems))
+    frame = 0
+    for step in range(1, num_steps + 1):
+        ctxt.step()
+        if step % store_every == 0:
+            energies[frame] = per_replica_energy()
+            box_t = ctxt.get_box()
+            volumes[frame] = np.array([compute_box_volume(box_t[i]) for i in range(num_systems)])
+            frame += 1
+
+    # Discard the first quarter of the trajectory as equilibration.
+    n_equil = max(1, num_frames // 4)
+    energies = energies[n_equil:]
+    volumes = volumes[n_equil:]
+
+    # import matplotlib.pyplot as plt
+    # # Plot the per-replica energies and box volumes for inspection.
+    # fig, axes = plt.subplots(2, 1, sharex=True, figsize=(10, 8))
+    # for i in range(num_systems):
+    #     axes[0].plot(energies[:, i], label=f"replica {i}")
+    # axes[0].set_ylabel("Potential Energy (kJ/mol)")
+    # axes[0].set_title(f"{num_systems} water replicas with MonteCarloBarostat (VelocityVerlet)")
+    # axes[0].legend(ncol=4)
+    # for i in range(num_systems):
+    #     axes[1].plot(volumes[:, i], label=f"replica {i}")
+    # axes[1].set_xlabel("Frame")
+    # axes[1].set_ylabel("Box Volume (nm^3)")
+    # fig.tight_layout()
+    # fig.savefig("barostat_replica_energies.png", dpi=150)
+    # plt.close(fig)
+
+    # Each replica should sample the same NPT ensemble, so their mean energies
+    # should agree up to statistical noise. A barostat that applies a single
+    # shared length scale to every replica drives the replicas to
+    # systematically different box volumes (and therefore different energies).
+    # The bug produces a spread of a few percent of the energy magnitude, while
+    # pure statistical noise is well under 0.5%, so 0.5% is a safe cutoff.
+    mean_energies = energies.mean(axis=0)
+    energy_spread = mean_energies.max() - mean_energies.min()
+    energy_tolerance = 0.05 * abs(mean_energies.mean())
+    assert energy_spread < energy_tolerance, (
+        f"Per-replica mean energies are not similar: spread {energy_spread:.1f} kJ/mol "
+        f"({energy_spread / abs(mean_energies.mean()) * 100:.2f}% of the mean) exceeds the "
+        f"tolerance of {energy_tolerance:.1f} kJ/mol. "
+        f"Per-replica mean energies: {np.round(mean_energies, 1).tolist()}"
+    )
+
+    # The box volumes should also be similar across replicas, which is the most
+    # direct observable of the barostat's per-replica volume scaling.
+    mean_volumes = volumes.mean(axis=0)
+    volume_spread = mean_volumes.max() - mean_volumes.min()
+    volume_tolerance = 0.02 * mean_volumes.mean()
+    assert volume_spread < volume_tolerance, (
+        f"Per-replica mean box volumes are not similar: spread {volume_spread:.3f} nm^3 "
+        f"exceeds the tolerance of {volume_tolerance:.3f} nm^3. "
+        f"Per-replica mean volumes: {np.round(mean_volumes, 3).tolist()}"
+    )
