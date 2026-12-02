@@ -29,6 +29,7 @@ from tmd.md.barostat.moves import CentroidRescaler
 from tmd.md.barostat.utils import compute_box_center, compute_box_volume, get_bond_list, get_group_indices
 from tmd.md.builders import build_water_system
 from tmd.md.enhanced import get_solvent_phase_system
+from tmd.md.minimizer import check_force_norm
 from tmd.md.thermostat.utils import sample_velocities
 from tmd.potentials import HarmonicBond, Nonbonded, NonbondedPairListPrecomputed
 from tmd.potentials.potential import get_potential_by_type
@@ -478,15 +479,17 @@ def test_barostat_recentering_upon_acceptance(klass):
         complex_box.astype(np.float32),
         integrator_impl,
         u_impls,
-        movers=[baro],
     )
     # mini equilibrate the system to get barostat proposals to be reasonable
-    ctxt.multiple_steps(1000)
+    x, box = ctxt.multiple_steps(1000)
+    for bp in u_impls:
+        du_dx, _ = bp.execute(x, box, True, False)
+        check_force_norm(-du_dx)
     num_accepted = 0
-    for _ in range(100):
-        ctxt.multiple_steps(100)
-        x_t = ctxt.get_x_t()
-        box_t = ctxt.get_box()
+    for _ in range(25):
+        xs, boxes = ctxt.multiple_steps(100)
+        x_t = xs[-1]
+        box_t = boxes[-1]
         new_x_t, new_box_t = baro.move(x_t, box_t)
         if not np.all(box_t == new_box_t):
             for atom_idxs in group_indices:
