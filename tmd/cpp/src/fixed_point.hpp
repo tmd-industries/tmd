@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include "energy_fixed_point.hpp"
+
 namespace tmd {
 
 #define FIXED_EXPONENT 0x1000000000
@@ -43,12 +45,36 @@ RealType __host__ __device__ __forceinline__ FIXED_ENERGY_TO_FLOAT(__int128 v) {
   return static_cast<RealType>(static_cast<long long>(v)) / FIXED_EXPONENT;
 }
 
+// int95_t overload for the split 95-bit fixed-point energy representation
+// (energy_fixed_point.hpp). When y == 0 the expression is semantically
+// identical to the __int128 version above applied to x (minus a redundant
+// long long cast), so converted values are bit-identical for all valid
+// energies on both f32 and f64. When y != 0 (only reachable in the overflow
+// regime), the two-term form reconstructs V = y * 2^63 + x, using
+// 2^63 / FIXED_EXPONENT == 2^27 (exactly representable in float).
+template <typename RealType>
+RealType __host__ __device__ __forceinline__ FIXED_ENERGY_TO_FLOAT(int95_t v) {
+  if (v.y == 0) {
+    return static_cast<RealType>(v.x) / FIXED_EXPONENT;
+  }
+  return static_cast<RealType>(v.y) * static_cast<RealType>(1 << 27) +
+         static_cast<RealType>(v.x) / FIXED_EXPONENT;
+}
+
 // fixed_point_overflow detects if a __int128 fixed point representation is
 // 'overflowed' which means is outside of the long long range of representation.
 bool __host__ __device__ __forceinline__ fixed_point_overflow(__int128 val) {
   __int128 max = LLONG_MAX;
   __int128 min = LLONG_MIN;
   return val >= max || val <= min;
+}
+
+// int95_t overload. Given the even-y invariant (see energy_fixed_point.hpp),
+// y != 0 implies |V| >= 2^63, which the __int128 check would flag as well,
+// and y == 0 reduces to the identical x boundary checks, flagging the clamp
+// sentinel values exactly as the __int128 version does.
+bool __host__ __device__ __forceinline__ fixed_point_overflow(int95_t val) {
+  return val.y != 0 || val.x >= LLONG_MAX || val.x <= LLONG_MIN;
 }
 
 } // namespace tmd

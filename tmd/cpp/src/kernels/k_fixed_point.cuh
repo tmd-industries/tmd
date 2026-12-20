@@ -157,4 +157,27 @@ __int128 __device__ __forceinline__ FLOAT_TO_FIXED_ENERGY(RealType u_orig) {
   }
 }
 
+// int95_t variant of FLOAT_TO_FIXED_ENERGY for the split fixed-point energy
+// representation (energy_fixed_point.hpp). Identical semantics to
+// FLOAT_TO_FIXED_ENERGY above: non-finite or out-of-range values become the
+// LLONG_MAX sentinel with y = 0. The clamp comparisons use direct RealType
+// comparisons instead of __int128 casts: trunc(u) >= LLONG_MAX is equivalent
+// to u >= (RealType)LLONG_MAX (== 2^63 after round-to-nearest) because no
+// float/double is representable in [LLONG_MAX, 2^63), and likewise for the
+// LLONG_MIN side (which is exactly representable). Temporary name until the
+// __int128 version is retired.
+template <typename RealType>
+int95_t __device__ __forceinline__ FLOAT_TO_FIXED_ENERGY_95(RealType u_orig) {
+  RealType u = u_orig * FIXED_EXPONENT;
+  // All clashes (beyond representation of long long) are treated as
+  // LLONG_MAX, to avoid clashes of different signs but non-identical values
+  // cancelling out.
+  if (!isfinite(u) || u >= static_cast<RealType>(LLONG_MAX) ||
+      u <= static_cast<RealType>(LLONG_MIN)) {
+    return int95_t(LLONG_MAX, 0);
+  } else {
+    return int95_t(real_to_int64(u), 0);
+  }
+}
+
 } // namespace tmd
