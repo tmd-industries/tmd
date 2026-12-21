@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "../fixed_point.hpp"
 #include "k_logsumexp.cuh"
 #include <assert.h>
 
@@ -53,7 +54,7 @@ compute_log_proposal_probabilities_given_counts(const int src_count,
 
 template <typename RealType>
 void __global__ k_convert_energies_to_log_weights(
-    const int N, const RealType inv_beta, const __int128 *__restrict__ energies,
+    const int N, const RealType inv_beta, const int95_t *__restrict__ energies,
     RealType *__restrict__ log_weights);
 
 template <typename RealType>
@@ -114,8 +115,8 @@ void __global__ k_store_exchange_move(
     const int *__restrict__ segment_offsets,       // [batch_size + 1]
     const RealType *__restrict__ moved_coords,     // [num_atoms_in_each_mol, 3]
     RealType *__restrict__ dest_coords,            // [N, 3]
-    __int128 *__restrict__ before_energies,        // [num_target_mols]
-    __int128 *__restrict__ after_energies, // [batch_size, num_target_mols]
+    int95_t *__restrict__ before_energies,        // [num_target_mols]
+    int95_t *__restrict__ after_energies, // [batch_size, num_target_mols]
     int *__restrict__ rand_offset,         // [1]
     int *__restrict__ inner_flags,         // [num_target_mols] or nullptr
     size_t *__restrict__ num_accepted      // [1]
@@ -148,21 +149,21 @@ void __global__ k_adjust_energies(
     const int num_energies, const int *__restrict__ mol_atoms_idxs,
     const int *__restrict__ mol_offsets,
     const RealType *__restrict__ per_atom_energies,
-    __int128 *__restrict__ mol_energies);
+    int95_t *__restrict__ mol_energies);
 
 template <typename RealType, int THREADS_PER_BLOCK>
 void __global__ k_set_sampled_energy_block(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ target_atoms,
     const RealType *__restrict__ per_atom_energies,
-    __int128 *__restrict__ intermediate_accum);
+    int95_t *__restrict__ intermediate_accum);
 
 template <int THREADS_PER_BLOCK>
 void __global__ k_set_sampled_energy_reduce(
     const int batch_size, const int num_energies, const int num_intermediates,
     const int *__restrict__ samples, // [batch_size]
-    const __int128 *__restrict__ intermediate_accum,
-    __int128 *__restrict__ mol_energies);
+    const int95_t *__restrict__ intermediate_accum,
+    int95_t *__restrict__ mol_energies);
 
 template <typename RealType>
 void __global__

@@ -27,7 +27,7 @@ void Potential<RealType>::execute_batch_device(
     const int coord_batch_size, const int N, const int param_batch_size,
     const int P, const RealType *d_x, const RealType *d_p,
     const RealType *d_box, unsigned long long *d_du_dx,
-    unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream) {
+    unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream) {
 
   for (int i = 0; i < coord_batch_size; i++) {
     for (int j = 0; j < param_batch_size; j++) {
@@ -48,7 +48,7 @@ void Potential<RealType>::execute_batch_sparse_device(
     const unsigned int *coords_batch_idxs,
     const unsigned int *params_batch_idxs, const RealType *d_x,
     const RealType *d_p, const RealType *d_box, unsigned long long *d_du_dx,
-    unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream) {
+    unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream) {
 
   for (int i = 0; i < batch_size; i++) {
     int ic = coords_batch_idxs[i];
@@ -71,7 +71,7 @@ void Potential<RealType>::execute_batch_host(
     const RealType *h_box,       // [coord_batch_size, 3, 3]
     unsigned long long *h_du_dx, // [coord_batch_size, param_batch_size, N, 3]
     unsigned long long *h_du_dp, // [coord_batch_size, param_batch_size, P]
-    __int128 *h_u                // [coord_batch_size, param_batch_size]
+    int95_t *h_u                // [coord_batch_size, param_batch_size]
 ) {
   DeviceBuffer<RealType> d_p(param_batch_size * P);
   if (P > 0) {
@@ -86,7 +86,7 @@ void Potential<RealType>::execute_batch_host(
 
   DeviceBuffer<unsigned long long> d_du_dx_buffer;
   DeviceBuffer<unsigned long long> d_du_dp_buffer;
-  DeviceBuffer<__int128> d_u_buffer;
+  DeviceBuffer<int95_t> d_u_buffer;
 
   const int total_executions = coord_batch_size * param_batch_size;
 
@@ -149,7 +149,7 @@ void Potential<RealType>::execute_batch_sparse_host(
     const RealType *h_box,                 // [coords_size, 3, 3]
     unsigned long long *h_du_dx,           // [batch_size, N, 3]
     unsigned long long *h_du_dp,           // [batch_size, P]
-    __int128 *h_u                          // [batch_size]
+    int95_t *h_u                          // [batch_size]
 ) {
   DeviceBuffer<RealType> d_p(params_size * P);
   if (P > 0) {
@@ -164,7 +164,7 @@ void Potential<RealType>::execute_batch_sparse_host(
 
   DeviceBuffer<unsigned long long> d_du_dx_buffer;
   DeviceBuffer<unsigned long long> d_du_dp_buffer;
-  DeviceBuffer<__int128> d_u_buffer;
+  DeviceBuffer<int95_t> d_u_buffer;
 
   cudaStream_t stream;
   gpuErrchk(cudaStreamCreate(&stream));
@@ -218,7 +218,7 @@ void Potential<RealType>::execute_host(
     const RealType *h_box,       // [batches, 3, 3]
     unsigned long long *h_du_dx, // [batches, N,3]
     unsigned long long *h_du_dp, // [P]
-    __int128 *h_u                // [batches]
+    int95_t *h_u                // [batches]
 ) {
 
   const int &D = Potential<RealType>::D;
@@ -232,7 +232,7 @@ void Potential<RealType>::execute_host(
   DeviceBuffer<RealType> d_p(P);
   DeviceBuffer<unsigned long long> d_du_dx;
   DeviceBuffer<unsigned long long> d_du_dp;
-  DeviceBuffer<__int128> d_u;
+  DeviceBuffer<int95_t> d_u;
 
   // very important that these are initialized to zero since the kernels
   // themselves just accumulate

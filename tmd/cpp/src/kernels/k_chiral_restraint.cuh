@@ -28,7 +28,7 @@ void __global__ k_chiral_atom_restraint(
     const int *__restrict__ idxs,        // [R, 4]
     const int *__restrict__ system_idxs, // [R]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   const auto r_idx = blockDim.x * blockIdx.x + threadIdx.x;
 
@@ -128,7 +128,7 @@ void __global__ k_chiral_bond_restraint(
     const int *__restrict__ signs,       // [R]
     const int *__restrict__ system_idxs, // [R]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   const auto r_idx = blockDim.x * blockIdx.x + threadIdx.x;
 

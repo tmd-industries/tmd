@@ -87,7 +87,7 @@ template class DeviceBuffer<size_t>;
 template class DeviceBuffer<char>;
 template class DeviceBuffer<unsigned int>;
 template class DeviceBuffer<unsigned long long>;
-template class DeviceBuffer<__int128>;
+template class DeviceBuffer<int95_t>;
 template class DeviceBuffer<cub::KeyValuePair<int, double>>;
 template class DeviceBuffer<cub::KeyValuePair<int, float>>;
 template class DeviceBuffer<curandState_t>;

@@ -322,7 +322,7 @@ void BDExchangeMove<RealType>::compute_initial_log_weights_device(
 
   // Copy the same mol energies repeatedly from the before energies to the
   // proposal energies
-  k_copy_batch<__int128>
+  k_copy_batch<int95_t>
       <<<dim3(ceil_divide(num_target_mols_, tpb), batch_size_, 1), tpb, 0,
          stream>>>(num_target_mols_, batch_size_,
                    d_before_mol_energy_buffer_.data,

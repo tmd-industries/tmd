@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "device_buffer.hpp"
+#include "fixed_point.hpp"
 #include "potential.hpp"
 
 namespace tmd {
@@ -44,16 +45,16 @@ template <typename RealType> struct BoundPotential {
 
   void execute_host(const int batches, const int N, const RealType *h_x,
                     const RealType *h_box, unsigned long long *h_du_dx,
-                    __int128 *h_u);
+                    int95_t *h_u);
 
   void execute_device(const int batches, const int N, const RealType *d_x,
                       const RealType *d_box, unsigned long long *d_du_dx,
-                      unsigned long long *d_du_dp, __int128 *d_u,
+                      unsigned long long *d_du_dp, int95_t *d_u,
                       cudaStream_t stream);
 
   void execute_batch_host(const int coord_batch_size, const int N,
                           const RealType *h_x, const RealType *h_box,
-                          unsigned long long *h_du_dx, __int128 *h_u);
+                          unsigned long long *h_du_dx, int95_t *h_u);
 };
 
 } // namespace tmd

@@ -42,7 +42,7 @@ void __global__ k_nonbonded_pair_list(
     const int *__restrict__ system_idxs, // [M]
     const RealType *__restrict__ scales, // [M]
     const RealType cutoff, unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u_buffer) {
   // (ytz): oddly enough the order of atom_i and atom_j
   // seem to not matter. I think this is because distance calculations
   // are bitwise identical in both dij(i, j) and dij(j, i) . However we

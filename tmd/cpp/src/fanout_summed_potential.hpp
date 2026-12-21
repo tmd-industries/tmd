@@ -17,6 +17,7 @@
 
 #include "device_buffer.hpp"
 #include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include "stream_manager.hpp"
 #include <memory>
@@ -31,7 +32,7 @@ private:
   const std::vector<std::shared_ptr<Potential<RealType>>> potentials_;
   const bool parallel_;
   const int num_systems_;
-  DeviceBuffer<__int128> d_u_buffer_;
+  DeviceBuffer<int95_t> d_u_buffer_;
   StreamManager manager_;
 
   DeviceBuffer<int> d_system_idxs_;
@@ -52,7 +53,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   void du_dp_fixed_to_float(const int N, const int P,

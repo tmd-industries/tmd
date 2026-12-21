@@ -23,8 +23,8 @@ void __global__ k_scatter_accumulate_system_energies(
     const int *__restrict__ reductions, // [1]
     const int *__restrict__ indices, // [number of reductions] The replica each
                                      // energy is associated with
-    const __int128 *__restrict__ in_nrgs, // [number of reductions]
-    __int128 *__restrict__ out_nrgs) {
+    const int95_t *__restrict__ in_nrgs, // [number of reductions]
+    int95_t *__restrict__ out_nrgs) {
   const int num_reductions = *reductions;
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   while (idx < num_reductions) {
@@ -38,7 +38,7 @@ void __global__ k_scatter_accumulate_system_energies(
 EnergyAccumulator::EnergyAccumulator(const int batches, const int total_size)
     : batches_(batches), max_buffer_size_(total_size), temp_storage_bytes_(0) {
   assert(batches_ >= 1);
-  __int128 *dummy_nrg_buffer = nullptr;
+  int95_t *dummy_nrg_buffer = nullptr;
   if (max_buffer_size_ > 0 && max_buffer_size_ < batches_) {
     throw std::runtime_error(
         "Max buffer size must be larger than the number of batches, got " +
@@ -46,9 +46,11 @@ EnergyAccumulator::EnergyAccumulator(const int batches, const int total_size)
         std::to_string(batches_) + "batches");
   }
   if (batches_ == 1) {
-    gpuErrchk(cub::DeviceReduce::Sum(nullptr, temp_storage_bytes_,
-                                     dummy_nrg_buffer, dummy_nrg_buffer,
-                                     max_buffer_size_));
+    CUBSumOp reduction_op;
+    gpuErrchk(cub::DeviceReduce::Reduce(nullptr, temp_storage_bytes_,
+                                        dummy_nrg_buffer, dummy_nrg_buffer,
+                                        max_buffer_size_, reduction_op,
+                                        int95_t{0, 0}));
   } else {
     cudaSafeMalloc(&d_reductions_out_, sizeof(*d_reductions_out_));
     cudaSafeMalloc(&d_sorted_idxs_, max_buffer_size_ * sizeof(*d_sorted_idxs_));
@@ -84,17 +86,19 @@ EnergyAccumulator::~EnergyAccumulator() {
   }
 };
 
-void EnergyAccumulator::sum_device(const int num_vals, const __int128 *d_nrg_in,
+void EnergyAccumulator::sum_device(const int num_vals, const int95_t *d_nrg_in,
                                    const int *d_system_idxs,
-                                   __int128 *d_nrg_out, cudaStream_t stream) {
+                                   int95_t *d_nrg_out, cudaStream_t stream) {
   if (num_vals > max_buffer_size_) {
     throw std::runtime_error(
         "Number of values larger than the maximum buffer size");
   }
   if (batches_ == 1) {
-    gpuErrchk(cub::DeviceReduce::Sum(d_temp_storage_buffer_,
-                                     temp_storage_bytes_, d_nrg_in, d_nrg_out,
-                                     num_vals, stream));
+    CUBSumOp reduction_op;
+    gpuErrchk(cub::DeviceReduce::Reduce(d_temp_storage_buffer_,
+                                        temp_storage_bytes_, d_nrg_in,
+                                        d_nrg_out, num_vals, reduction_op,
+                                        int95_t{0, 0}, stream));
   } else {
     CUBSumOp reduction_op;
 

@@ -42,7 +42,7 @@ void PotentialExecutor<RealType>::execute_potentials(
     const int N, const std::vector<int> &param_sizes,
     const std::vector<std::shared_ptr<Potential<RealType>>> &pots,
     const RealType *h_x, const RealType *h_params, const RealType *h_box,
-    unsigned long long *h_du_dx, unsigned long long *h_du_dp, __int128 *h_u) {
+    unsigned long long *h_du_dx, unsigned long long *h_du_dp, int95_t *h_u) {
 
   const int num_pots = pots.size();
   const int P = get_total_num_params(param_sizes);
@@ -60,7 +60,7 @@ void PotentialExecutor<RealType>::execute_potentials(
                               stream_));
   }
 
-  DeviceBuffer<__int128> d_u_buffer(0);
+  DeviceBuffer<int95_t> d_u_buffer(0);
   if (h_u != nullptr) {
     d_u_buffer.realloc(num_pots);
     gpuErrchk(cudaMemsetAsync(d_u_buffer.data, 0, d_u_buffer.size(), stream_));
@@ -104,7 +104,7 @@ void PotentialExecutor<RealType>::execute_potentials_device(
     const int N, const std::vector<int> &param_sizes,
     const std::vector<std::shared_ptr<Potential<RealType>>> &pots,
     const RealType *d_x, const RealType *d_params, const RealType *d_box,
-    unsigned long long *d_du_dx, unsigned long long *d_du_dp, __int128 *d_u,
+    unsigned long long *d_du_dx, unsigned long long *d_du_dp, int95_t *d_u,
     cudaStream_t stream) {
 
   const int num_pots = pots.size();
@@ -149,7 +149,7 @@ void PotentialExecutor<RealType>::execute_batch_potentials_sparse(
     const unsigned int *params_batch_idxs,
     const std::vector<std::shared_ptr<Potential<RealType>>> &pots,
     const RealType *h_x, const RealType *h_params, const RealType *h_box,
-    unsigned long long *h_du_dx, unsigned long long *h_du_dp, __int128 *h_u) {
+    unsigned long long *h_du_dx, unsigned long long *h_du_dp, int95_t *h_u) {
 
   const int num_pots = pots.size();
   const int P = get_total_num_params(param_sizes);
@@ -167,7 +167,7 @@ void PotentialExecutor<RealType>::execute_batch_potentials_sparse(
                               stream_));
   }
 
-  DeviceBuffer<__int128> d_u_buffer(0);
+  DeviceBuffer<int95_t> d_u_buffer(0);
   if (h_u != nullptr) {
     d_u_buffer.realloc(batch_size * num_pots);
     gpuErrchk(cudaMemsetAsync(d_u_buffer.data, 0, d_u_buffer.size(), stream_));

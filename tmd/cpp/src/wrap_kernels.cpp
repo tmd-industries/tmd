@@ -113,10 +113,9 @@ void verify_coords_and_box(
   }
 }
 
-// convert_energy_to_fp handles the combining of energies, summing them up
-// deterministically and returning nan if there are overflows. The energies are
-// collected in int128
-double convert_energy_to_fp(__int128 fixed_u) {
+// convert_energy_to_fp converts a single accumulated int95_t energy to a
+// double, returning nan if the value overflowed.
+double convert_energy_to_fp(int95_t fixed_u) {
   double res = std::numeric_limits<double>::quiet_NaN();
   if (!fixed_point_overflow(fixed_u)) {
     res = FIXED_ENERGY_TO_FLOAT<double>(fixed_u);
@@ -391,7 +390,7 @@ void declare_nonbonded_mol_energy(py::module &m, const char *typestr) {
 
             int P = params.size();
 
-            std::vector<__int128> fixed_energies = potential.mol_energies_host(
+            std::vector<int95_t> fixed_energies = potential.mol_energies_host(
                 N, P, coords.data(), params.data(), box.data());
 
             py::array_t<RealType, py::array::c_style> py_u(
@@ -1333,7 +1332,7 @@ void declare_potential(py::module &m, const char *typestr) {
             if (compute_du_dp) {
               du_dp.assign(total_executions * P, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(total_executions, 9999);
             }
@@ -1498,7 +1497,7 @@ void declare_potential(py::module &m, const char *typestr) {
             if (compute_du_dp) {
               du_dp.assign(num_systems * P, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(num_systems, 9999);
             }
@@ -1624,7 +1623,7 @@ void declare_potential(py::module &m, const char *typestr) {
             if (compute_du_dp) {
               du_dp.assign(P, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(1, 9999);
             }
@@ -1713,7 +1712,7 @@ void declare_potential(py::module &m, const char *typestr) {
             if (compute_du_dp) {
               du_dp.assign(P, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(batches, 9999);
             }
@@ -1864,7 +1863,7 @@ void declare_bound_potential(py::module &m, const char *typestr) {
             if (compute_du_dx) {
               du_dx.assign(num_systems * N * D, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(num_systems, 9999);
             }
@@ -1928,7 +1927,7 @@ void declare_bound_potential(py::module &m, const char *typestr) {
             if (compute_du_dx) {
               du_dx.assign(coord_batches * N * D, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(coord_batches, 9999);
             }
@@ -1996,7 +1995,7 @@ void declare_bound_potential(py::module &m, const char *typestr) {
               -> const py::array_t<uint64_t, py::array::c_style> {
             const long unsigned int N = coords.shape()[0];
             verify_coords_and_box(coords, box);
-            std::vector<__int128> u(1, 9999);
+            std::vector<int95_t> u(1, 9999);
 
             bp.execute_host(1, N, coords.data(), box.data(), nullptr, &u[0]);
 
@@ -2005,7 +2004,10 @@ void declare_bound_potential(py::module &m, const char *typestr) {
               // Force it to a specific value, else conversion borks
               py_u.mutable_data()[0] = LLONG_MAX;
             } else {
-              py_u.mutable_data()[0] = u[0];
+              // Non-overflowed values have y == 0, so x holds the full
+              // value and its raw bits are the uint64 representation
+              // callers expect.
+              py_u.mutable_data()[0] = static_cast<uint64_t>(u[0].x);
             }
             return py_u;
           },
@@ -2069,7 +2071,7 @@ void declare_potential_executor(py::module &m, const char *typestr) {
             if (compute_du_dx) {
               du_dx.assign(num_pots * N * D, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(num_pots, 9999);
             }
@@ -2248,7 +2250,7 @@ void declare_potential_executor(py::module &m, const char *typestr) {
             if (compute_du_dx) {
               du_dx.assign(total_combinations * num_pots * N * D, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(total_combinations * num_pots, 9999);
             }
@@ -2462,7 +2464,7 @@ void declare_potential_executor(py::module &m, const char *typestr) {
             if (compute_du_dx) {
               du_dx.assign(num_batches * num_pots * N * D, 9999);
             }
-            std::vector<__int128> u;
+            std::vector<int95_t> u;
             if (compute_u) {
               u.assign(num_batches * num_pots, 9999);
             }

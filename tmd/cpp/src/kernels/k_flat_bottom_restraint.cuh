@@ -15,7 +15,7 @@ void __global__ k_flat_bottom_restraint(
     const int *__restrict__ system_idxs,           // [R]
     const RealType *__restrict__ restraint_coords, // [R, 3]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   // which restraint
   auto idx = blockDim.x * blockIdx.x + threadIdx.x;

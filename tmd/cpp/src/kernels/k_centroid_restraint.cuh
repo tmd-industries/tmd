@@ -51,7 +51,7 @@ void __global__ k_centroid_restraint(
     const unsigned long long *__restrict__ d_centroid_b, // [3]
     // const RealType *d_masses, // ignore d_masses for now
     const RealType kb, const RealType b0,
-    unsigned long long *__restrict__ d_du_dx, __int128 *__restrict__ d_u) {
+    unsigned long long *__restrict__ d_du_dx, int95_t *__restrict__ d_u) {
 
   const int t_idx = blockDim.x * blockIdx.x + threadIdx.x;
   if (N_A + N_B <= t_idx) {

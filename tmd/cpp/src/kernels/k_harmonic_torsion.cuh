@@ -37,7 +37,7 @@ void __global__ k_harmonic_torsion(
     const int *__restrict__ torsion_idxs, // [T, 4]
     const int *__restrict__ system_idxs,  // [T]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   constexpr int D = 3;
 

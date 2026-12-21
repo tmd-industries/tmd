@@ -16,6 +16,7 @@
 #pragma once
 
 #include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "hilbert_sort.hpp"
 #include "neighborlist.hpp"
 #include "nonbonded_common.hpp"
@@ -43,7 +44,7 @@ class NonbondedInteractionGroup : public Potential<RealType> {
       const int *__restrict__ ixn_tiles,
       const unsigned int *__restrict__ ixn_atoms,
       unsigned long long *__restrict__ du_dx,
-      unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer);
+      unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u_buffer);
 
 private:
   const int num_systems_;
@@ -78,7 +79,7 @@ private:
   Neighborlist<RealType> nblist_;
 
   RealType nblist_padding_;
-  __int128 *d_u_buffer_;   // [num_systems, NONBONDED_KERNEL_BLOCKS]
+  int95_t *d_u_buffer_;   // [num_systems, NONBONDED_KERNEL_BLOCKS]
   int *d_system_idxs_;     // [num_systems, NONBONDED_KERNEL_BLOCKS]
   RealType *d_nblist_x_;   // coords which were used to compute the nblist
   RealType *d_nblist_box_; // box which was used to rebuild the nblist
@@ -156,7 +157,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   void du_dp_fixed_to_float(const int N, const int P,

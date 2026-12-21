@@ -13,6 +13,7 @@
 // limitations under the License.
 #pragma once
 #include "cuda_runtime.h"
+#include "fixed_point.hpp"
 
 namespace tmd {
 
@@ -30,16 +31,16 @@ private:
   int *d_sorted_idxs_;         // [batches_ * max_buffer_size_]
   int *d_idxs_unique_;         // [batches_ * max_buffer_size_]
   int *d_reductions_out_;      // [batches_ * max_buffer_size_]
-  __int128 *d_u_intermediate_; // [batches_ * max_buffer_size_]
-  __int128 *d_sorted_nrgs_;    // [batches_ * max_buffer_size_]
+  int95_t *d_u_intermediate_; // [batches_ * max_buffer_size_]
+  int95_t *d_sorted_nrgs_;    // [batches_ * max_buffer_size_]
 
 public:
   EnergyAccumulator(const int batches, const int total_size);
 
   ~EnergyAccumulator();
 
-  void sum_device(const int num_vals, const __int128 *d_nrg_in,
-                  const int *d_system_idxs, __int128 *d_nrg_out,
+  void sum_device(const int num_vals, const int95_t *d_nrg_in,
+                  const int *d_system_idxs, int95_t *d_nrg_out,
                   cudaStream_t stream);
 };
 

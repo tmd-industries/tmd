@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "../fixed_point.hpp"
 #include "k_nonbonded_common.cuh"
 
 namespace tmd {
@@ -34,7 +35,7 @@ void __global__ k_nonbonded_precomputed(
     const int *__restrict__ pair_idxs,   // [M, 2] pair-list of atoms
     const int *__restrict__ system_idxs, // [M] Which system the pair is from
     const RealType cutoff, unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u_buffer) {
 
   int pair_idx = blockIdx.x * blockDim.x + threadIdx.x;
   const RealType cutoff_squared = cutoff * cutoff;
@@ -90,7 +91,7 @@ void __global__ k_nonbonded_precomputed(
     delta_y -= box_y * nearbyint(delta_y * inv_box_y);
     delta_z -= box_z * nearbyint(delta_z * inv_box_z);
 
-    __int128 energy = 0;
+    int95_t energy = 0;
 
     RealType d2_ij = delta_x * delta_x + delta_y * delta_y + delta_z * delta_z +
                      delta_w * delta_w;

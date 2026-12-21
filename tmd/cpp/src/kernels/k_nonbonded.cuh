@@ -139,7 +139,7 @@ void __device__ v_nonbonded_unified(
                                           // output buffer idx idx
     const RealType *__restrict__ coords,  // [N * 3]
     const RealType *__restrict__ params,  // [N * PARAMS_PER_ATOM]
-    const RealType *__restrict__ box, __int128 &energy_accumulator,
+    const RealType *__restrict__ box, int95_t &energy_accumulator,
     const RealType cutoff, const RealType cutoff_squared,
     const int *__restrict__ ixn_tiles,
     const unsigned int *__restrict__ ixn_atoms,
@@ -423,7 +423,7 @@ void __global__ k_nonbonded_unified(
     const unsigned int *__restrict__ ixn_atoms,
     unsigned long long *__restrict__ du_dx,
     unsigned long long *__restrict__ du_dp,
-    __int128 *__restrict__ u_buffer // [blockDim.x]
+    int95_t *__restrict__ u_buffer // [blockDim.x]
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
                 (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0);
@@ -440,7 +440,7 @@ void __global__ k_nonbonded_unified(
   const int tiles_per_system =
       ceil_divide(max_idx, tile_size) * ceil_divide(max_idx, tile_size);
 
-  __int128 energy_accumulator = 0;
+  int95_t energy_accumulator = 0;
 
   const int tiles_per_block = blockDim.x / tile_size;
   const int stride = gridDim.x * tiles_per_block;
@@ -525,13 +525,13 @@ void __global__ k_nonbonded_unified(
     tile_idx += stride;
   }
   if (COMPUTE_U) {
-    using BlockReduce = cub::BlockReduce<__int128, THREADS_PER_BLOCK>;
+    using BlockReduce = cub::BlockReduce<int95_t, THREADS_PER_BLOCK>;
 
     // Allocate shared memory for BlockReduce
     __shared__ typename BlockReduce::TempStorage temp_storage;
 
     // Sum's return value is only valid in thread 0
-    __int128 aggregate = BlockReduce(temp_storage).Sum(energy_accumulator);
+    int95_t aggregate = BlockReduce(temp_storage).Sum(energy_accumulator);
 
     if (threadIdx.x == 0) {
       u_buffer[system_idx * u_buffer_stride + blockIdx.x] = aggregate;
@@ -549,13 +549,13 @@ void __global__ k_compute_nonbonded_target_atom_energies(
     const RealType *__restrict__ params,         // [N, PARAMS_PER_ATOM]
     const RealType *__restrict__ box,            // [3, 3],
     const RealType cutoff,
-    __int128 *__restrict__ output_energies // [num_target_atoms, gridDim.x]
+    int95_t *__restrict__ output_energies // [num_target_atoms, gridDim.x]
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
                 (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0);
-  __int128 energy_accumulator;
+  int95_t energy_accumulator;
 
-  using BlockReduce = cub::BlockReduce<__int128, THREADS_PER_BLOCK>;
+  using BlockReduce = cub::BlockReduce<int95_t, THREADS_PER_BLOCK>;
 
   // Allocate shared memory for BlockReduce
   __shared__ typename BlockReduce::TempStorage temp_storage;
@@ -657,7 +657,7 @@ void __global__ k_compute_nonbonded_target_atom_energies(
       }
 
       // Sum's return value is only valid in thread 0
-      __int128 aggregate = BlockReduce(temp_storage).Sum(energy_accumulator);
+      int95_t aggregate = BlockReduce(temp_storage).Sum(energy_accumulator);
       // Call sync threads to ensure temp storage can be re-used
       __syncthreads();
 
@@ -679,16 +679,16 @@ template <typename RealType, int NUM_BLOCKS>
 void __global__ k_accumulate_atom_energies_to_per_mol_energies(
     const int target_mols,
     const int *__restrict__ mol_offsets, // [target_mols + 1]
-    const __int128
+    const int95_t
         *__restrict__ per_atom_energies, // [target_atoms, NUM_BLOCKS]
-    __int128 *__restrict__ per_mol_energies) {
+    int95_t *__restrict__ per_mol_energies) {
 
   int mol_idx = blockIdx.x;
 
   static_assert(NUM_BLOCKS <= 256 && (NUM_BLOCKS & (NUM_BLOCKS - 1)) == 0);
-  __int128 local_accumulator;
+  int95_t local_accumulator;
 
-  using BlockReduce = cub::BlockReduce<__int128, NUM_BLOCKS>;
+  using BlockReduce = cub::BlockReduce<int95_t, NUM_BLOCKS>;
 
   // Allocate shared memory for BlockReduce
   __shared__ typename BlockReduce::TempStorage temp_storage;
@@ -706,7 +706,7 @@ void __global__ k_accumulate_atom_energies_to_per_mol_energies(
     }
 
     // Sum's return value is only valid in thread 0
-    __int128 aggregate = BlockReduce(temp_storage).Sum(local_accumulator);
+    int95_t aggregate = BlockReduce(temp_storage).Sum(local_accumulator);
     // Call sync threads to ensure temp storage can be re-used
     __syncthreads();
 

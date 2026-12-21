@@ -88,7 +88,7 @@ template <typename RealType>
 void HarmonicTorsion<RealType>::execute_device(
     const int batches, const int N, const int P, const RealType *d_x,
     const RealType *d_p, const RealType *d_box, unsigned long long *d_du_dx,
-    unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream) {
+    unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream) {
 
   const int tpb = DEFAULT_THREADS_PER_BLOCK;
   const int blocks = ceil_divide(cur_num_idxs_, tpb);

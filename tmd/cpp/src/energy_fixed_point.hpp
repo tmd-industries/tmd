@@ -16,6 +16,10 @@
 #pragma once
 
 #include <climits>
+// cuda_runtime.h so that the __host__ __device__ annotations below are
+// defined when this header is pulled into host-only translation units
+// (headers must be self-contained).
+#include <cuda_runtime.h>
 
 namespace tmd {
 

@@ -60,7 +60,7 @@ void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
     const RealType *d_coords,    // [N, 3]
     const RealType *d_params,    // [N, PARAMS_PER_ATOM]
     const RealType *d_box,       // [3, 3]
-    __int128 *d_output_energies, // [target_mols]
+    int95_t *d_output_energies, // [target_mols]
     cudaStream_t stream) {
   if (N != N_) {
     throw std::runtime_error("N != N_");
@@ -94,7 +94,7 @@ void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
 }
 
 template <typename RealType>
-std::vector<__int128> NonbondedMolEnergyPotential<RealType>::mol_energies_host(
+std::vector<int95_t> NonbondedMolEnergyPotential<RealType>::mol_energies_host(
     const int N, const int P, const RealType *h_coords,
     const RealType *h_params, const RealType *h_box) {
   DeviceBuffer<RealType> d_coords(N * 3);
@@ -104,9 +104,9 @@ std::vector<__int128> NonbondedMolEnergyPotential<RealType>::mol_energies_host(
   DeviceBuffer<RealType> d_box(3 * 3);
   d_box.copy_from(h_box);
 
-  DeviceBuffer<__int128> d_output(num_target_mols_);
+  DeviceBuffer<int95_t> d_output(num_target_mols_);
 
-  std::vector<__int128> h_output(num_target_mols_);
+  std::vector<int95_t> h_output(num_target_mols_);
 
   cudaStream_t stream = static_cast<cudaStream_t>(0);
 

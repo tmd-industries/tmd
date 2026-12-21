@@ -419,7 +419,7 @@ void NonbondedInteractionGroup<RealType>::execute_device(
     const RealType *d_x,   // [num_systems * N * 3]
     const RealType *d_p,   // [num_systems * N * PARAMS_PER_ATOM]
     const RealType *d_box, // [num_systems * 3 * 3]
-    unsigned long long *d_du_dx, unsigned long long *d_du_dp, __int128 *d_u,
+    unsigned long long *d_du_dx, unsigned long long *d_du_dp, int95_t *d_u,
     cudaStream_t stream) {
   // (ytz) the nonbonded algorithm proceeds as follows:
 

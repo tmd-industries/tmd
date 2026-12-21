@@ -30,7 +30,7 @@ void __global__ k_harmonic_angle(const int N,
                                  const int *__restrict__ system_idxs, // [A]
                                  unsigned long long *__restrict__ du_dx,
                                  unsigned long long *__restrict__ du_dp,
-                                 __int128 *__restrict__ u) {
+                                 int95_t *__restrict__ u) {
 
   const auto a_idx = blockDim.x * blockIdx.x + threadIdx.x;
 
