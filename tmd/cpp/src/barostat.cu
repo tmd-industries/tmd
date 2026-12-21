@@ -24,6 +24,7 @@
 #include <variant>
 
 #include "kernels/k_barostat.cuh"
+#include "kernels/k_energy_sum.cuh"
 #include "kernels/k_indices.cuh"
 
 namespace tmd {
@@ -41,8 +42,7 @@ MonteCarloBarostat<RealType>::MonteCarloBarostat(
       N_(N), num_mols_(group_idxs.size()),
       adaptive_scaling_enabled_(adaptive_scaling_enabled), bps_(bps),
       pressure_(pressure), temperature_(temperature), seed_(seed),
-      num_grouped_atoms_(0), runner_(),
-      nrg_accum_(this->num_systems_, bps_.size() * this->num_systems_) {
+      num_grouped_atoms_(0), runner_() {
 
   verify_potentials_are_compatible(bps_);
   // Trigger check that interval is valid
@@ -105,9 +105,6 @@ MonteCarloBarostat<RealType>::MonteCarloBarostat(
   cudaSafeMalloc(&d_atom_idxs_, num_grouped_atoms_ * sizeof(*d_atom_idxs_));
   cudaSafeMalloc(&d_mol_idxs_, num_grouped_atoms_ * sizeof(*d_mol_idxs_));
 
-  cudaSafeMalloc(&d_system_idxs_,
-                 this->num_systems_ * bps_.size() * sizeof(*d_system_idxs_));
-
   gpuErrchk(cudaMemcpy(d_atom_idxs_, &flattened_groups[0][0],
                        flattened_groups[1].size() * sizeof(*d_atom_idxs_),
                        cudaMemcpyHostToDevice));
@@ -127,13 +124,6 @@ MonteCarloBarostat<RealType>::MonteCarloBarostat(
   // Zero out the box proposals, as kernels currently only touch diagonal
   gpuErrchk(cudaMemset(d_box_proposed_, 0,
                        this->num_systems_ * 3 * 3 * sizeof(*d_box_proposed_)));
-
-  k_segment_arange<<<dim3(ceil_divide(this->num_systems_,
-                                      DEFAULT_THREADS_PER_BLOCK),
-                          bps_.size()),
-                     DEFAULT_THREADS_PER_BLOCK>>>(
-      bps_.size(), this->num_systems_, d_system_idxs_);
-  gpuErrchk(cudaPeekAtLastError());
 
   this->reset_counters();
 };
@@ -158,7 +148,6 @@ MonteCarloBarostat<RealType>::~MonteCarloBarostat() {
   gpuErrchk(cudaFree(d_metropolis_hasting_rand_));
   gpuErrchk(cudaFree(d_num_accepted_));
   gpuErrchk(cudaFree(d_num_attempted_));
-  gpuErrchk(cudaFree(d_system_idxs_));
 };
 
 template <typename RealType>
@@ -238,8 +227,17 @@ void MonteCarloBarostat<RealType>::move(const int num_systems, const int N,
   runner_.execute_potentials(this->num_systems_, bps_, N_, d_x, d_box, nullptr,
                              nullptr, d_u_buffer_, stream);
 
-  nrg_accum_.sum_device(this->num_systems_ * bps_.size(), d_u_buffer_,
-                        d_system_idxs_, d_init_u_, stream);
+  // Sum the per-barostat-potential energies into d_init_u_. d_u_buffer_ is
+  // laid out as [potential i][system s] with row stride num_systems_. WRITE
+  // semantics, matching the old EnergyAccumulator::sum_device behavior;
+  // int95_t addition is exact so the summation order is free.
+  k_sum_energy_into_systems<RealType><<<ceil_divide(
+                                             this->num_systems_,
+                                             DEFAULT_THREADS_PER_BLOCK),
+                                         DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
+      this->num_systems_, bps_.size(), this->num_systems_, d_u_buffer_,
+      d_init_u_);
+  gpuErrchk(cudaPeekAtLastError());
 
   this->propose_move(N, d_x, d_box, stream);
 
@@ -247,8 +245,13 @@ void MonteCarloBarostat<RealType>::move(const int num_systems, const int N,
                              d_box_proposed_, nullptr, nullptr,
                              d_u_proposed_buffer_, stream);
 
-  nrg_accum_.sum_device(this->num_systems_ * bps_.size(), d_u_proposed_buffer_,
-                        d_system_idxs_, d_final_u_, stream);
+  k_sum_energy_into_systems<RealType><<<ceil_divide(
+                                             this->num_systems_,
+                                             DEFAULT_THREADS_PER_BLOCK),
+                                         DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
+      this->num_systems_, bps_.size(), this->num_systems_, d_u_proposed_buffer_,
+      d_final_u_);
+  gpuErrchk(cudaPeekAtLastError());
 
   this->decide_move(N, d_x, d_box, stream);
 };

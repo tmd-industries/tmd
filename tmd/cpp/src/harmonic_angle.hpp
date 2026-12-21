@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "potential.hpp"
 #include <array>
@@ -39,9 +38,6 @@ private:
   int cur_num_idxs_;
   int *d_angle_idxs_;  // [max_idxs_, 3]
   int *d_system_idxs_; // [max_idxs_]
-  int95_t *d_u_buffer_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_angle_fn, 8> kernel_ptrs_;
 

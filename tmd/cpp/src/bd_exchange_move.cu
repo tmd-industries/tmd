@@ -80,8 +80,6 @@ BDExchangeMove<RealType>::BDExchangeMove(
       d_mh_noise_(num_proposals_per_move), d_num_accepted_(num_systems),
       d_target_mol_atoms_(batch_size_ * mol_size_),
       d_target_mol_offsets_(num_target_mols_ + 1),
-      d_intermediate_sample_weights_(batch_size_ *
-                                     num_intermediates_per_reduce_),
       d_sample_noise_(num_target_mols_ * num_proposals_per_move_),
       d_sampling_intermediate_(num_target_mols_ * batch_size_),
       d_translations_(translation_buffer_size),
@@ -391,8 +389,9 @@ void BDExchangeMove<RealType>::compute_incremental_log_weights_device(
       d_sample_per_atom_energy_buffer_.data);
   gpuErrchk(cudaPeekAtLastError());
 
-  // Add in the new weights from the individual waters
-  // the sampled weight continues to be garbage
+  // Add in the new energies from the individual waters; the sampled mol's
+  // slot still holds an invalid adjusted value until the zero +
+  // k_set_sampled_energy_block pair below rebuilds it
   k_adjust_energies<RealType, false>
       <<<dim3(ceil_divide(num_target_mols_, tpb), batch_size_, 1), tpb, 0,
          stream>>>(N, batch_size_, mol_size_, num_target_mols_,
@@ -401,23 +400,18 @@ void BDExchangeMove<RealType>::compute_incremental_log_weights_device(
                    d_proposal_mol_energy_buffer_.data);
   gpuErrchk(cudaPeekAtLastError());
 
-  // Set the sampled weight to be the correct value
+  // Zero the sampled mol slots (they hold the invalid adjusted values),
+  // then accumulate the correct sampled mol energy directly into them
+  k_zero_sampled_energy_slots<<<ceil_divide(batch_size_, tpb), tpb, 0, stream>>>(
+      batch_size_, num_target_mols_, d_samples_.data,
+      d_proposal_mol_energy_buffer_.data);
+  gpuErrchk(cudaPeekAtLastError());
+
   k_set_sampled_energy_block<RealType, WEIGHT_THREADS_PER_BLOCK>
       <<<dim3(num_intermediates_per_reduce_, batch_size_, 1),
          WEIGHT_THREADS_PER_BLOCK, 0, stream>>>(
           N, batch_size_, mol_size_, num_target_mols_, d_target_mol_atoms_.data,
-          d_sample_per_atom_energy_buffer_.data,
-          d_intermediate_sample_weights_.data);
-  gpuErrchk(cudaPeekAtLastError());
-
-  k_set_sampled_energy_reduce<WEIGHT_THREADS_PER_BLOCK>
-      <<<dim3(1, batch_size_, 1), WEIGHT_THREADS_PER_BLOCK, 0, stream>>>(
-          batch_size_, num_target_mols_,
-          num_intermediates_per_reduce_, // Number of intermediates per sample
-                                         // in batch
-          d_samples_.data,               // where to set the value
-          d_intermediate_sample_weights_
-              .data, // intermediate fixed point weights
+          d_samples_.data, d_sample_per_atom_energy_buffer_.data,
           d_proposal_mol_energy_buffer_.data);
   gpuErrchk(cudaPeekAtLastError());
 

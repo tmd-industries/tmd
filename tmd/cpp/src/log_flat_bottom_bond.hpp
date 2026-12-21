@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "potential.hpp"
 #include <array>
@@ -42,9 +41,6 @@ private:
 
   int *d_bond_idxs_;
   int *d_system_idxs_; // Which system each bond is associated with
-  int95_t *d_u_buffer_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_log_flat_bond_fn, 8> kernel_ptrs_;
 

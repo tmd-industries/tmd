@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "potential.hpp"
 #include <vector>
@@ -30,7 +29,7 @@ class NonbondedPairListPrecomputed : public Potential<RealType> {
       const RealType *__restrict__ params, const RealType *__restrict__ box,
       const int *__restrict__ pair_idxs, const int *__restrict__ system_idxs,
       const RealType cutoff, unsigned long long *__restrict__ du_dx,
-      unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u_buffer);
+      unsigned long long *__restrict__ du_dp, int95_t *__restrict__ d_u);
 
 private:
   const int num_systems_;
@@ -41,9 +40,6 @@ private:
 
   int *d_idxs_;        // [B, 2]
   int *d_system_idxs_; // [B]
-  int95_t *d_u_buffer_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_nonbonded_precomputed_fn, 8> kernel_ptrs_;
 

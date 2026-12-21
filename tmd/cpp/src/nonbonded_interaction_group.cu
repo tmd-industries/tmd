@@ -14,12 +14,12 @@
 // limitations under the License.
 
 #include <complex>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "assert.h"
 #include "device_buffer.hpp"
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "gpu_utils.cuh"
 #include "kernel_utils.cuh"
@@ -152,8 +152,6 @@ NonbondedInteractionGroup<RealType>::NonbondedInteractionGroup(
       interaction_type_(
           get_nonbonded_interaction_type(row_atom_idxs, col_atom_idxs)),
       compute_col_grads_(true),
-      nrg_accum_(num_systems_,
-                 this->get_max_nonbonded_kernel_blocks() * num_systems_),
       kernel_ptrs_(
           {// enumerate over every possible kernel combination
            // Set threads to 1 if not computing energy to reduced unused shared
@@ -258,19 +256,6 @@ NonbondedInteractionGroup<RealType>::NonbondedInteractionGroup(
   cudaSafeMalloc(&d_nblist_col_idxs_,
                  num_systems_ * N_ * sizeof(*d_nblist_col_idxs_));
 
-  // this needs to be large enough to be safe when resized
-  const int mnkb = this->get_max_nonbonded_kernel_blocks();
-  cudaSafeMalloc(&d_u_buffer_, num_systems_ * mnkb * sizeof(*d_u_buffer_));
-  cudaSafeMalloc(&d_system_idxs_,
-                 num_systems_ * mnkb * sizeof(*d_system_idxs_));
-  // Initialize all of the system_idxs
-  for (int i = 0; i < num_systems_; i++) {
-    k_initialize_array<<<ceil_divide(mnkb, DEFAULT_THREADS_PER_BLOCK),
-                         DEFAULT_THREADS_PER_BLOCK>>>(
-        mnkb, d_system_idxs_ + i * mnkb, i);
-    gpuErrchk(cudaPeekAtLastError());
-  }
-
   cudaSafeMalloc(&d_perm_, num_systems_ * N_ * sizeof(*d_perm_));
   cudaSafeMalloc(&d_sorted_x_, num_systems_ * N_ * 3 * sizeof(*d_sorted_x_));
   cudaSafeMalloc(&d_sorted_p_,
@@ -311,8 +296,6 @@ NonbondedInteractionGroup<RealType>::~NonbondedInteractionGroup() {
   gpuErrchk(cudaFree(d_perm_));
 
   gpuErrchk(cudaFree(d_sorted_x_));
-  gpuErrchk(cudaFree(d_u_buffer_));
-  gpuErrchk(cudaFree(d_system_idxs_));
 
   gpuErrchk(cudaFree(d_sorted_p_));
 
@@ -423,21 +406,17 @@ void NonbondedInteractionGroup<RealType>::execute_device(
     cudaStream_t stream) {
   // (ytz) the nonbonded algorithm proceeds as follows:
 
-  // (done in constructor), construct a hilbert curve mapping each of the
-  // HILBERT_GRID_DIM x HILBERT_GRID_DIM x HILBERT_GRID_DIM cells into an index.
-  // a. decide if we need to rebuild the neighborlist, if so:
-  //     - look up which cell each particle belongs to, and its linear index
-  //     along the hilbert curve.
-  //     - use radix pair sort keyed on the hilbert index with values equal to
-  //     the atomic index
-  //     - resulting sorted values is the permutation array.
-  //     - permute coords
-  // b. else:
-  //     - permute new coords
+  // (done in constructor) construct a hilbert curve mapping each
+  // HILBERT_GRID_DIM^3 cell into an index.
+  // a. if the neighborlist needs rebuilding:
+  //     - look up each particle's cell and hilbert index
+  //     - radix pair sort on the hilbert index (values = atomic indices);
+  //       the sorted values are the permutation array; permute coords
+  // b. else: permute new coords
   // c. permute parameters
   // d. compute the nonbonded interactions using the neighborlist
-  // e. inverse permute the forces, du/dps into the original index.
-  // f. u is buffered into a per-particle array, and then reduced.
+  // e. inverse permute the forces, du/dps into the original index
+  // f. accumulate u directly into pre-zeroed d_u with atomicSplit
 
   if (num_systems != num_systems_) {
     throw std::runtime_error(
@@ -503,14 +482,11 @@ void NonbondedInteractionGroup<RealType>::execute_device(
   kernel_idx |= d_du_dx ? 1 << 3 : 0;
   kernel_idx |= d_u ? 1 << 4 : 0;
 
-  const int mnkb = this->get_max_nonbonded_kernel_blocks();
   const int nkb = this->get_cur_nonbonded_kernel_blocks();
 
-  // Zero out the energy buffer
+  // Zero out the per-system energy slots before the atomicSplit accumulation
   if (d_u) {
-    // TBD: Test nkb instead of mnkb
-    cudaMemsetAsync(d_u_buffer_, 0, num_systems_ * mnkb * sizeof(*d_u_buffer_),
-                    stream);
+    gpuErrchk(cudaMemsetAsync(d_u, 0, num_systems_ * sizeof(*d_u), stream));
   }
 
   // Syncing to an event allows kernels put into the queue after the event was
@@ -537,22 +513,14 @@ void NonbondedInteractionGroup<RealType>::execute_device(
 
   kernel_ptrs_[kernel_idx]<<<dim3(nkb, num_systems_, 1),
                              NONBONDED_KERNEL_THREADS_PER_BLOCK, 0, stream>>>(
-      num_systems_, N_, K, mnkb, nblist_.max_ixn_count(),
+      num_systems_, N_, K, nblist_.max_ixn_count(),
       nblist_.get_num_row_idxs(), nblist_.get_ixn_count(), d_perm_, d_sorted_x_,
       d_sorted_p_, d_box, cutoff_, nblist_.get_ixn_tiles(),
       nblist_.get_ixn_atoms(), d_du_dx, d_du_dp,
-      d_u == nullptr
-          ? nullptr
-          : d_u_buffer_ // switch to nullptr if we don't request energies
+      d_u // nullptr if we don't request energies; kernel skips atomics then
   );
   gpuErrchk(cudaPeekAtLastError());
 
-  if (d_u) {
-    // nullptr for the d_system_idxs if only simulating a single system
-    nrg_accum_.sum_device(num_systems_ * mnkb, d_u_buffer_,
-                          num_systems_ > 1 ? d_system_idxs_ : nullptr, d_u,
-                          stream);
-  }
   // Increment steps
   steps_since_last_sort_++;
 }

@@ -138,8 +138,12 @@ void __global__ k_periodic_torsion(
   }
 
   if (COMPUTE_U) {
-    u[t_idx] =
-        FLOAT_TO_FIXED_ENERGY<RealType>(kt * (1 + cos(period * angle - phase)));
+    // Accumulate directly into the per-system energy slot (zeroed by
+    // execute_device before launch); int95_t accumulation is exact, so this
+    // is bit-identical to the old per-torsion buffer + reduction.
+    atomicSplit(&u[system_idx],
+                FLOAT_TO_FIXED_ENERGY<RealType>(
+                    kt * (1 + cos(period * angle - phase))));
   }
 }
 

@@ -49,9 +49,9 @@ NonbondedMolEnergyPotential<RealType>::NonbondedMolEnergyPotential(
   d_target_mol_offsets_.realloc(target_flattened_groups[2].size());
   d_target_mol_offsets_.copy_from(&target_flattened_groups[2][0]);
 
-  // Need per atom energies per block to account for accumulating between
-  // different x blocks that have the same y block index
-  d_atom_energy_buffer_.realloc(d_target_atom_idxs_.length * BLOCK_SIZE);
+  // One energy slot per target atom; the first kernel atomicSplit-accumulates
+  // pair contributions into it, and it is zeroed before every launch.
+  d_atom_energy_buffer_.realloc(d_target_atom_idxs_.length);
 };
 
 template <typename RealType>
@@ -74,6 +74,7 @@ void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
   // Brute force num_target_atoms X all atoms
   dim3 dimGrid(BLOCK_SIZE, BLOCK_SIZE, 1);
 
+  // Zero the per-atom energy slots before the atomicSplit accumulation
   gpuErrchk(cudaMemsetAsync(d_atom_energy_buffer_.data, 0,
                             d_atom_energy_buffer_.size(), stream));
 
@@ -86,8 +87,9 @@ void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
           d_atom_energy_buffer_.data);
   gpuErrchk(cudaPeekAtLastError());
 
-  k_accumulate_atom_energies_to_per_mol_energies<RealType, BLOCK_SIZE>
-      <<<target_mols, BLOCK_SIZE, 0, stream>>>(
+  // One thread per mol sequentially sums its atoms' energies (WRITE)
+  k_accumulate_atom_energies_to_per_mol_energies<RealType>
+      <<<ceil_divide(target_mols, BLOCK_SIZE), BLOCK_SIZE, 0, stream>>>(
           target_mols, d_target_mol_offsets_.data, d_atom_energy_buffer_.data,
           d_output_energies);
   gpuErrchk(cudaPeekAtLastError());

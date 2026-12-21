@@ -28,7 +28,6 @@ ChiralBondRestraint<RealType>::ChiralBondRestraint(
     const int num_systems, const int num_atoms, const std::vector<int> &idxs,
     const std::vector<int> &signs, const std::vector<int> &system_idxs)
     : num_systems_(num_systems), num_atoms_(num_atoms), R_(idxs.size() / 4),
-      nrg_accum_(num_systems_, R_),
       kernel_ptrs_({// enumerate over every possible kernel combination
                     // U: Compute U
                     // X: Compute DU_DX
@@ -65,7 +64,6 @@ ChiralBondRestraint<RealType>::ChiralBondRestraint(
   gpuErrchk(cudaMemcpy(d_signs_, &signs[0], R_ * sizeof(*d_signs_),
                        cudaMemcpyHostToDevice));
 
-  cudaSafeMalloc(&d_u_buffer_, R_ * sizeof(*d_u_buffer_));
   cudaSafeMalloc(&d_system_idxs_, R_ * sizeof(*d_system_idxs_));
 
   gpuErrchk(cudaMemcpy(d_system_idxs_, &system_idxs[0],
@@ -77,7 +75,6 @@ ChiralBondRestraint<RealType>::~ChiralBondRestraint() {
   gpuErrchk(cudaFree(d_idxs_));
   gpuErrchk(cudaFree(d_signs_));
   gpuErrchk(cudaFree(d_system_idxs_));
-  gpuErrchk(cudaFree(d_u_buffer_));
 };
 
 template <typename RealType>
@@ -95,6 +92,14 @@ void ChiralBondRestraint<RealType>::execute_device(
         std::to_string(P) + ", R=" + std::to_string(R_));
   }
 
+  if (d_u) {
+    // The kernel accumulates term energies directly into d_u[system_idx]
+    // with atomicSplit, so the output region must start at zero. Zeroing
+    // here (rather than only when there are restraints) also gives the "no
+    // restraints -> zero energy" semantics the old reduction produced.
+    gpuErrchk(cudaMemsetAsync(d_u, 0, num_systems_ * sizeof(*d_u), stream));
+  }
+
   if (R_ > 0) {
     const int tpb = DEFAULT_THREADS_PER_BLOCK;
     const int blocks = ceil_divide(R_, tpb);
@@ -106,12 +111,8 @@ void ChiralBondRestraint<RealType>::execute_device(
 
     kernel_ptrs_[kernel_idx]<<<blocks, tpb, 0, stream>>>(
         num_atoms_, R_, d_x, d_p, d_idxs_, d_signs_, d_system_idxs_, d_du_dx,
-        d_du_dp, d_u == nullptr ? nullptr : d_u_buffer_);
+        d_du_dp, d_u);
     gpuErrchk(cudaPeekAtLastError());
-
-    if (d_u) {
-      nrg_accum_.sum_device(R_, d_u_buffer_, d_system_idxs_, d_u, stream);
-    }
   }
 };
 

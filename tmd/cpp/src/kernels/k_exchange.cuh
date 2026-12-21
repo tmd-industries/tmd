@@ -136,13 +136,12 @@ template <typename RealType>
 void __global__ k_compute_box_volume(const RealType *__restrict__ box,
                                      RealType *__restrict__ output_volume);
 
-// k_adjust_energies takes a set of molecules and either subtracts
-// (Negated=true) or adds (Negated=false) the sum of the per atom energies for
-// the molecules from some initial energies. This is used to do the
-// transposition trick where we subtract off the weight contribution of the
-// moved atom followed by adding back in the weight of the sampled mol in the
-// new position. Does NOT special case the weight of the sampled mol and instead
-// use `k_set_sampled_energy`.
+// k_adjust_energies subtracts (Negated=true) or adds (Negated=false) each
+// molecule's summed per-atom energies from some initial energies: the
+// transposition trick that removes the moved atom's energy contribution,
+// then adds back the sampled mol's energy at the new position. The sampled
+// mol is not special-cased here; `k_set_sampled_energy_block` fills it
+// (requires zeroed sampled mol slots, see `k_zero_sampled_energy_slots`).
 template <typename RealType, bool Negated>
 void __global__ k_adjust_energies(
     const int N, const int batch_size, const int mol_size,
@@ -151,18 +150,26 @@ void __global__ k_adjust_energies(
     const RealType *__restrict__ per_atom_energies,
     int95_t *__restrict__ mol_energies);
 
+// Zeroes the sampled mol energy slots mol_energies[b * num_energies +
+// samples[b]] so `k_set_sampled_energy_block` can accumulate the sampled mol
+// energy directly into them. The whole proposal buffer cannot be zeroed
+// because the other slots hold the adjusted energies from k_adjust_energies.
+void __global__ k_zero_sampled_energy_slots(
+    const int batch_size, const int num_energies,
+    const int *__restrict__ samples, // [batch_size]
+    int95_t *__restrict__ mol_energies);
+
+// Accumulates the energy of the sampled mol of each batch directly into
+// mol_energies[b * num_energies + samples[b]] via atomicSplit. The target
+// slots must be zeroed first (k_zero_sampled_energy_slots): the old
+// two-stage block/reduce path overwrote them, so this preserves those
+// WRITE semantics.
 template <typename RealType, int THREADS_PER_BLOCK>
 void __global__ k_set_sampled_energy_block(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ target_atoms,
-    const RealType *__restrict__ per_atom_energies,
-    int95_t *__restrict__ intermediate_accum);
-
-template <int THREADS_PER_BLOCK>
-void __global__ k_set_sampled_energy_reduce(
-    const int batch_size, const int num_energies, const int num_intermediates,
     const int *__restrict__ samples, // [batch_size]
-    const int95_t *__restrict__ intermediate_accum,
+    const RealType *__restrict__ per_atom_energies,
     int95_t *__restrict__ mol_energies);
 
 template <typename RealType>

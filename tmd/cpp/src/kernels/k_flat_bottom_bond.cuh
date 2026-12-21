@@ -164,8 +164,10 @@ void __global__ k_flat_bottom_bond(
   if (COMPUTE_U) {
     RealType u_real = compute_flat_bottom_energy<RealType>(k, r, rmin, rmax);
 
-    // Always set the energy buffer value to ensure buffer is initialized
-    u[b_idx] = FLOAT_TO_FIXED_ENERGY<RealType>(u_real);
+    // Accumulate directly into the per-system energy slot (zeroed by
+    // execute_device before launch); int95_t accumulation is exact, so
+    // this is bit-identical to the old per-bond buffer + reduction.
+    atomicSplit(&u[system_idx], FLOAT_TO_FIXED_ENERGY<RealType>(u_real));
   }
   // If in the flat bottom region, exit after computing energies.
   if (r_gt_rmax == 0 && r_lt_rmin == 0) {

@@ -93,9 +93,6 @@ protected:
   DeviceBuffer<size_t> d_num_accepted_;    // [num_systems]
   DeviceBuffer<int> d_target_mol_atoms_;   // [batch_size_, mol_size_]
   DeviceBuffer<int> d_target_mol_offsets_; // [num_target_mols + 1]
-  DeviceBuffer<int95_t>
-      d_intermediate_sample_weights_; // [batch_size,
-                                      // num_intermediates_per_reduce_]
   DeviceBuffer<RealType>
       d_sample_noise_; // Noise to use for selecting molecules
   DeviceBuffer<RealType>

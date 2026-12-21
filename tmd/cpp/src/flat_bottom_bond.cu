@@ -29,7 +29,6 @@ FlatBottomBond<RealType>::FlatBottomBond(const int num_systems,
                                          const std::vector<int> &system_idxs)
     : num_systems_(num_systems), num_atoms_(num_atoms),
       max_idxs_(bond_idxs.size() / IDXS_DIM), cur_num_idxs_(max_idxs_),
-      nrg_accum_(num_systems_, cur_num_idxs_),
       kernel_ptrs_({// enumerate over every possible kernel combination
                     // U: Compute U
                     // X: Compute DU_DX
@@ -73,7 +72,6 @@ FlatBottomBond<RealType>::FlatBottomBond(const int num_systems,
                        cur_num_idxs_ * 2 * sizeof(*d_bond_idxs_),
                        cudaMemcpyHostToDevice));
 
-  cudaSafeMalloc(&d_u_buffer_, cur_num_idxs_ * sizeof(*d_u_buffer_));
   cudaSafeMalloc(&d_system_idxs_, cur_num_idxs_ * sizeof(*d_system_idxs_));
 
   gpuErrchk(cudaMemcpy(d_system_idxs_, &system_idxs[0],
@@ -84,7 +82,6 @@ FlatBottomBond<RealType>::FlatBottomBond(const int num_systems,
 template <typename RealType> FlatBottomBond<RealType>::~FlatBottomBond() {
   gpuErrchk(cudaFree(d_bond_idxs_));
   gpuErrchk(cudaFree(d_system_idxs_));
-  gpuErrchk(cudaFree(d_u_buffer_));
 };
 
 template <typename RealType>
@@ -106,6 +103,14 @@ void FlatBottomBond<RealType>::execute_device(
         std::to_string(expected_P) + ", got P=" + std::to_string(P));
   }
 
+  if (d_u) {
+    // The kernel accumulates term energies directly into d_u[system_idx]
+    // with atomicSplit, so the output region must start at zero. Zeroing
+    // here (rather than only when cur_num_idxs_ > 0) also gives the "no
+    // terms -> zero energy" semantics the old reduction produced.
+    gpuErrchk(cudaMemsetAsync(d_u, 0, num_systems_ * sizeof(*d_u), stream));
+  }
+
   if (cur_num_idxs_ > 0) {
     const int tpb = DEFAULT_THREADS_PER_BLOCK;
     const int blocks = ceil_divide(cur_num_idxs_, tpb);
@@ -117,14 +122,8 @@ void FlatBottomBond<RealType>::execute_device(
 
     kernel_ptrs_[kernel_idx]<<<blocks, tpb, 0, stream>>>(
         num_atoms_, cur_num_idxs_, d_x, d_box, d_p, d_bond_idxs_,
-        d_system_idxs_, d_du_dx, d_du_dp,
-        d_u == nullptr ? nullptr : d_u_buffer_);
+        d_system_idxs_, d_du_dx, d_du_dp, d_u);
     gpuErrchk(cudaPeekAtLastError());
-
-    if (d_u) {
-      nrg_accum_.sum_device(cur_num_idxs_, d_u_buffer_, d_system_idxs_, d_u,
-                            stream);
-    }
   }
 };
 

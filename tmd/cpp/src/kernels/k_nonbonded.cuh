@@ -19,7 +19,7 @@
 #include "../gpu_utils.cuh"
 #include "k_nonbonded_common.cuh"
 #include "kernel_utils.cuh"
-#include <cub/cub.cuh>
+#include <cassert>
 
 namespace tmd {
 
@@ -407,7 +407,6 @@ void __global__ k_nonbonded_unified(
     const int N,       // Number of atoms involved in the interaction group
     const int max_idx, // Largest index that neighborlist will return, also
                        // implies the size of the neighborlist
-    const int u_buffer_stride, // Stride for the u buffer
     const size_t ixn_atoms_stride,
     const unsigned int *__restrict__ row_indice_counts, // Number of row indices
     const unsigned int *__restrict__ ixn_count,         // [num_systems]
@@ -423,7 +422,7 @@ void __global__ k_nonbonded_unified(
     const unsigned int *__restrict__ ixn_atoms,
     unsigned long long *__restrict__ du_dx,
     unsigned long long *__restrict__ du_dp,
-    int95_t *__restrict__ u_buffer // [blockDim.x]
+    int95_t *__restrict__ u // [num_systems], pre-zeroed by the caller
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
                 (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0);
@@ -525,16 +524,13 @@ void __global__ k_nonbonded_unified(
     tile_idx += stride;
   }
   if (COMPUTE_U) {
-    using BlockReduce = cub::BlockReduce<int95_t, THREADS_PER_BLOCK>;
-
-    // Allocate shared memory for BlockReduce
-    __shared__ typename BlockReduce::TempStorage temp_storage;
-
-    // Sum's return value is only valid in thread 0
-    int95_t aggregate = BlockReduce(temp_storage).Sum(energy_accumulator);
-
-    if (threadIdx.x == 0) {
-      u_buffer[system_idx * u_buffer_stride + blockIdx.x] = aggregate;
+    // Accumulate directly into the per-system energy slot with atomicSplit.
+    // int95_t accumulation is exact and order-independent, so this is
+    // bit-identical to the old BlockReduce + u_buffer + scatter path. The
+    // zero-guard skips the (value-wise no-op) atomics of threads that
+    // processed no tiles. The output region is pre-zeroed by the caller.
+    if (energy_accumulator != int95_t(0, 0)) {
+      atomicSplit(&u[system_idx], energy_accumulator);
     }
   }
 }
@@ -549,16 +545,11 @@ void __global__ k_compute_nonbonded_target_atom_energies(
     const RealType *__restrict__ params,         // [N, PARAMS_PER_ATOM]
     const RealType *__restrict__ box,            // [3, 3],
     const RealType cutoff,
-    int95_t *__restrict__ output_energies // [num_target_atoms, gridDim.x]
+    int95_t *__restrict__ output_energies // [num_target_atoms], pre-zeroed
+                                           // by the caller
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
                 (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0);
-  int95_t energy_accumulator;
-
-  using BlockReduce = cub::BlockReduce<int95_t, THREADS_PER_BLOCK>;
-
-  // Allocate shared memory for BlockReduce
-  __shared__ typename BlockReduce::TempStorage temp_storage;
 
   const RealType cutoff_squared = cutoff * cutoff;
 
@@ -596,11 +587,13 @@ void __global__ k_compute_nonbonded_target_atom_energies(
     RealType ci_z = coords[atom_i_idx * 3 + 2];
 
     int atom_j_idx = blockIdx.x * blockDim.x + threadIdx.x;
-    // All threads in the threadblock must loop to allow for __syncthreads() and
-    // the row accumulation.
+    // Reset the accumulator register once per row. Each atom j is visited by
+    // exactly one thread across the grid, so accumulating it into the
+    // register across the inner loop is equivalent to the old per-chunk
+    // BlockReduce + += into output_energies (int95_t addition is exact and
+    // order-independent).
+    int95_t energy_accumulator = int95_t(0, 0);
     while (atom_j_idx - threadIdx.x < N) {
-      // Zero out the energy buffer
-      energy_accumulator = 0;
       // The two atoms are in the same molecule, don't compute the energies
       // requires that the atom indices in each target mol is consecutive
       if (atom_j_idx < N &&
@@ -651,71 +644,53 @@ void __global__ k_compute_nonbonded_target_atom_energies(
                                        inv_d2ij, u, delta_prefactor, sig_grad,
                                        eps_grad);
           }
-          // Store the atom by atom energy
-          energy_accumulator = FLOAT_TO_FIXED_ENERGY<RealType>(u);
+          // Accumulate the atom pair energy into the per-row register
+          energy_accumulator += FLOAT_TO_FIXED_ENERGY<RealType>(u);
         }
       }
 
-      // Sum's return value is only valid in thread 0
-      int95_t aggregate = BlockReduce(temp_storage).Sum(energy_accumulator);
-      // Call sync threads to ensure temp storage can be re-used
-      __syncthreads();
-
-      if (threadIdx.x == 0) {
-        output_energies[row_idx * gridDim.x + blockIdx.x] += aggregate;
-      }
-
       atom_j_idx += gridDim.x * blockDim.x;
+    }
+
+    // One atomicSplit per thread per row into the per-atom energy slot, with
+    // a zero-guard to skip the (value-wise no-op) atomics of threads that
+    // saw no pairs. int95_t accumulation is exact and order-independent, so
+    // this is bit-identical to the old BlockReduce + += path. The output
+    // region is pre-zeroed by the caller.
+    if (energy_accumulator != int95_t(0, 0)) {
+      atomicSplit(&output_energies[row_idx], energy_accumulator);
     }
     row_idx += gridDim.y * blockDim.y;
   }
 }
 
-// NUM_BLOCKS is the number of blocks that
-// k_compute_nonbonded_target_atom_energies is run with. Decides the number of
-// values that need to be accumulated per atom. Also dictates the number of
-// threads
-template <typename RealType, int NUM_BLOCKS>
+// One thread per molecule sequentially sums that molecule's per-atom energies
+// into a single slot with WRITE semantics. int95_t addition is exact and
+// order-independent, so this is bit-identical to the old per-block partial
+// buffers + BlockReduce reduction.
+template <typename RealType>
 void __global__ k_accumulate_atom_energies_to_per_mol_energies(
     const int target_mols,
     const int *__restrict__ mol_offsets, // [target_mols + 1]
     const int95_t
-        *__restrict__ per_atom_energies, // [target_atoms, NUM_BLOCKS]
-    int95_t *__restrict__ per_mol_energies) {
+        *__restrict__ per_atom_energies, // [target_atoms], pre-zeroed by the
+                                         // caller if it will be re-accumulated
+    int95_t *__restrict__ per_mol_energies) { // [target_mols]
 
-  int mol_idx = blockIdx.x;
-
-  static_assert(NUM_BLOCKS <= 256 && (NUM_BLOCKS & (NUM_BLOCKS - 1)) == 0);
-  int95_t local_accumulator;
-
-  using BlockReduce = cub::BlockReduce<int95_t, NUM_BLOCKS>;
-
-  // Allocate shared memory for BlockReduce
-  __shared__ typename BlockReduce::TempStorage temp_storage;
-
-  while (mol_idx < target_mols) {
-    local_accumulator = 0;
-    const int mol_start = mol_offsets[mol_idx];
-    const int mol_end = mol_offsets[mol_idx + 1];
-
-    int idx = (mol_start * NUM_BLOCKS) + threadIdx.x;
-    while (idx < mol_end * NUM_BLOCKS) {
-      local_accumulator += per_atom_energies[idx];
-
-      idx += blockDim.x;
-    }
-
-    // Sum's return value is only valid in thread 0
-    int95_t aggregate = BlockReduce(temp_storage).Sum(local_accumulator);
-    // Call sync threads to ensure temp storage can be re-used
-    __syncthreads();
-
-    if (threadIdx.x == 0) {
-      per_mol_energies[mol_idx] = aggregate;
-    }
-
-    mol_idx += gridDim.x;
+  const int mol_idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (mol_idx >= target_mols) {
+    return;
   }
+
+  int95_t mol_energy = int95_t(0, 0);
+  const int mol_start = mol_offsets[mol_idx];
+  const int mol_end = mol_offsets[mol_idx + 1];
+
+  for (int idx = mol_start; idx < mol_end; idx++) {
+    mol_energy += per_atom_energies[idx];
+  }
+
+  per_mol_energies[mol_idx] = mol_energy;
 }
 
 // k_atom_by_atom_energies is intended to be used for computing the energies of

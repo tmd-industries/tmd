@@ -35,7 +35,7 @@ void __global__ k_nonbonded_precomputed(
     const int *__restrict__ pair_idxs,   // [M, 2] pair-list of atoms
     const int *__restrict__ system_idxs, // [M] Which system the pair is from
     const RealType cutoff, unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u_buffer) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ d_u) {
 
   int pair_idx = blockIdx.x * blockDim.x + threadIdx.x;
   const RealType cutoff_squared = cutoff * cutoff;
@@ -216,9 +216,12 @@ void __global__ k_nonbonded_precomputed(
             FLOAT_TO_FIXED_DU_DP<RealType, FIXED_EXPONENT_DU_DW>(g_dw_ij));
       }
     }
-    // Always set the energy to avoid having to running memset on energy buffer
+    // Accumulate directly into the per-system energy slot with atomicSplit
+    // (zeroed by execute_device before launch). int95_t accumulation is
+    // exact, so pairs with zero energy contribute nothing, matching the old
+    // always-write semantics.
     if (COMPUTE_U) {
-      u_buffer[pair_idx] = energy;
+      atomicSplit(&d_u[system_idx], energy);
     }
     pair_idx += gridDim.x * blockDim.x;
   }

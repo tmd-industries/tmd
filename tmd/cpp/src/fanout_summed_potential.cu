@@ -16,7 +16,7 @@
 #include "assert.h"
 #include "fanout_summed_potential.hpp"
 #include "gpu_utils.cuh"
-#include "kernels/k_indices.cuh"
+#include "kernels/k_energy_sum.cuh"
 #include "nonbonded_common.hpp"
 #include "potential_utils.hpp"
 #include <memory>
@@ -29,16 +29,9 @@ FanoutSummedPotential<RealType>::FanoutSummedPotential(
     const bool parallel)
     : potentials_(potentials), parallel_(parallel),
       num_systems_(potentials.size() > 0 ? potentials[0]->num_systems() : 1),
-      d_u_buffer_(num_systems_ * potentials_.size()),
-      d_system_idxs_(num_systems_ * potentials_.size()),
-      nrg_accum_(num_systems_, potentials_.size() * num_systems_) {
+      d_u_buffer_(num_systems_ * potentials_.size()) {
 
   verify_potentials_are_compatible(potentials_);
-  k_segment_arange<<<dim3(ceil_divide(num_systems_, DEFAULT_THREADS_PER_BLOCK),
-                          potentials_.size()),
-                     DEFAULT_THREADS_PER_BLOCK>>>(
-      potentials_.size(), num_systems_, d_system_idxs_.data);
-  gpuErrchk(cudaPeekAtLastError());
 };
 
 template <typename RealType>
@@ -85,10 +78,20 @@ void FanoutSummedPotential<RealType>::execute_device(
     }
   }
   if (d_u) {
-    // nullptr for the d_system_idxs if num_systems_ == 1
-    nrg_accum_.sum_device(num_systems_ * potentials_.size(), d_u_buffer_.data,
-                          num_systems_ > 1 ? d_system_idxs_.data : nullptr, d_u,
-                          stream);
+    // Sum the per-sub-potential energies into d_u. d_u_buffer_ is laid out
+    // as [potential i][system s] (the old d_system_idxs_ scatter mapped
+    // slot num_systems_ * i + s to system s). WRITE semantics, matching the
+    // old EnergyAccumulator::sum_device behavior; int95_t addition is exact
+    // so the summation order is free.
+    k_sum_energy_into_systems<RealType><<<ceil_divide(
+                                               num_systems_,
+                                               DEFAULT_THREADS_PER_BLOCK),
+                                           DEFAULT_THREADS_PER_BLOCK, 0,
+                                           stream>>>(num_systems_,
+                                                     potentials_.size(),
+                                                     num_systems_,
+                                                     d_u_buffer_.data, d_u);
+    gpuErrchk(cudaPeekAtLastError());
   }
 };
 

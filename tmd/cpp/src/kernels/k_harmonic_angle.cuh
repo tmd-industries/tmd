@@ -175,7 +175,11 @@ void __global__ k_harmonic_angle(const int N,
   }
 
   if (COMPUTE_U) {
-    u[a_idx] = FLOAT_TO_FIXED_ENERGY<RealType>((ka / 2) * delta * delta);
+    // Accumulate directly into the per-system energy slot (zeroed by
+    // execute_device before launch); int95_t accumulation is exact, so this
+    // is bit-identical to the old per-angle buffer + reduction.
+    atomicSplit(&u[system_idx],
+                FLOAT_TO_FIXED_ENERGY<RealType>((ka / 2) * delta * delta));
   }
 }
 

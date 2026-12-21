@@ -16,7 +16,6 @@
 #pragma once
 
 #include "device_buffer.hpp"
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "potential.hpp"
 #include "stream_manager.hpp"
@@ -34,9 +33,6 @@ private:
   const int num_systems_;
   DeviceBuffer<int95_t> d_u_buffer_;
   StreamManager manager_;
-
-  DeviceBuffer<int> d_system_idxs_;
-  EnergyAccumulator nrg_accum_;
 
 public:
   FanoutSummedPotential(

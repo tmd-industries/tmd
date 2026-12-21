@@ -16,6 +16,7 @@
 #include "assert.h"
 #include "fixed_point.hpp"
 #include "gpu_utils.cuh"
+#include "kernels/k_energy_sum.cuh"
 #include "nonbonded_common.hpp"
 #include "potential_utils.hpp"
 #include "summed_potential.hpp"
@@ -31,8 +32,7 @@ SummedPotential<RealType>::SummedPotential(
     const std::vector<int> &params_sizes, const bool parallel)
     : potentials_(potentials), params_sizes_(params_sizes),
       P_(std::accumulate(params_sizes.begin(), params_sizes.end(), 0)),
-      parallel_(parallel), d_u_buffer_(potentials.size()),
-      nrg_accum_(1, potentials_.size()) {
+      parallel_(parallel), d_u_buffer_(potentials.size()) {
   verify_potentials_are_compatible(potentials_);
   if (potentials_.size() != params_sizes_.size()) {
     throw std::runtime_error(
@@ -95,9 +95,12 @@ void SummedPotential<RealType>::execute_device(
     }
   }
   if (d_u) {
-    // nullptr for the d_system_idxs as batch size is fixed to 1
-    nrg_accum_.sum_device(potentials_.size(), d_u_buffer_.data, nullptr, d_u,
-                          stream);
+    // Sum the per-potential energies (one slot each in d_u_buffer_) into
+    // d_u[0]. WRITE semantics, matching the old EnergyAccumulator::sum_device
+    // behavior; int95_t addition is exact so the summation order is free.
+    k_sum_energy_into_systems<RealType><<<1, 1, 0, stream>>>(
+        1, potentials_.size(), 1, d_u_buffer_.data, d_u);
+    gpuErrchk(cudaPeekAtLastError());
   }
 };
 

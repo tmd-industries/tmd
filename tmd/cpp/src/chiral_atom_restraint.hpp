@@ -15,7 +15,6 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "potential.hpp"
 #include <array>
@@ -41,9 +40,6 @@ private:
   const int R_;
   int *d_idxs_;
   int *d_system_idxs_; // Which system idx each restraint is associated with
-  int95_t *d_u_buffer_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_chiral_atom_fn, 8> kernel_ptrs_;
 

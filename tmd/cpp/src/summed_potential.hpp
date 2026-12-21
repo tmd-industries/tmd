@@ -16,7 +16,6 @@
 #pragma once
 
 #include "device_buffer.hpp"
-#include "energy_accum.hpp"
 #include "fixed_point.hpp"
 #include "potential.hpp"
 #include "stream_manager.hpp"
@@ -35,8 +34,6 @@ private:
   const bool parallel_;
   DeviceBuffer<int95_t> d_u_buffer_;
   StreamManager manager_;
-
-  EnergyAccumulator nrg_accum_;
 
 public:
   SummedPotential(
