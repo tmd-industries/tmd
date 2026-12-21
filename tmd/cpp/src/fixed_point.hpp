@@ -50,8 +50,10 @@ RealType __host__ __device__ __forceinline__ FIXED_ENERGY_TO_FLOAT(__int128 v) {
 // identical to the __int128 version above applied to x (minus a redundant
 // long long cast), so converted values are bit-identical for all valid
 // energies on both f32 and f64. When y != 0 (only reachable in the overflow
-// regime), the two-term form reconstructs V = y * 2^63 + x, using
-// 2^63 / FIXED_EXPONENT == 2^27 (exactly representable in float).
+// regime), the two-term form approximates V = y * 2^63 + x, using
+// 2^63 / FIXED_EXPONENT == 2^27 (exactly representable in float); for float
+// at large |y| the x term can round away against the y term, so it is not
+// bit-exact there.
 template <typename RealType>
 RealType __host__ __device__ __forceinline__ FIXED_ENERGY_TO_FLOAT(int95_t v) {
   if (v.y == 0) {

@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <cassert>
 #include <climits>
 // cuda_runtime.h so that the __host__ __device__ annotations below are
 // defined when this header is pulled into host-only translation units
@@ -31,21 +32,32 @@ namespace tmd {
 // atomic accumulation order-independent, and fixed_point_overflow(int95_t)
 // exactly equivalent to the __int128 check. Size 16, alignment 8; x is
 // 8-byte aligned, as atomicSplit requires.
+//
+// Precondition: y is even (and y-sums stay in int range). Producers pass
+// even y; the operators preserve it and atomicSplit adds only ival.y or
+// ival.y +/- 2. Odd y is not normalised -- it is a producer bug that would
+// break canonicity -- so the constructor debug-asserts it instead.
 struct int95_t {
   long long x;
   int y;
 
   // __host__ __device__ so the default-initialized temporaries used by the
   // arithmetic operators below are legal in device compilation.
-  __host__ __device__ int95_t(long long x_ = 0, int y_ = 0) : x(x_), y(y_) {}
+  __host__ __device__ int95_t(long long x_ = 0, int y_ = 0) : x(x_), y(y_) {
+    assert((y_ & 1) == 0);
+  }
 };
+
+static_assert(sizeof(int95_t) == 16 && alignof(int95_t) == 8,
+              "int95_t layout required by atomicSplit's native atomics");
 
 // Carry-corrected addition, ported from stormm's splitFPSum
 // (accumulation.cui:266-270). When the primary parts wrap (same-sign
 // operands whose sum flips the sign bit), the true value changes by
-// 2^64, so y absorbs +/-2. All internal arithmetic is done in unsigned
-// long long (strictly-defined two's-complement wrap) to avoid signed
-// overflow UB; the semantics are identical to stormm's signed expression.
+// 2^64, so y absorbs +/-2. The x arithmetic is done in unsigned
+// long long (strictly-defined two's-complement wrap) and y is
+// accumulated in long long, so neither can hit signed-overflow UB;
+// the semantics are identical to stormm's signed expression.
 __host__ __device__ __forceinline__ int95_t operator+(const int95_t a, const int95_t b) {
   const unsigned long long ux = static_cast<unsigned long long>(a.x);
   const unsigned long long ub = static_cast<unsigned long long>(b.x);
@@ -55,7 +67,10 @@ __host__ __device__ __forceinline__ int95_t operator+(const int95_t a, const int
   const unsigned long long of = ((ux ^ sx) & (ub ^ sx)) & 0x8000000000000000ULL;
   int95_t result;
   result.x = static_cast<long long>(sx);
-  result.y = a.y + b.y + (of ? ((ub >> 63) ? -2 : 2) : 0);
+  // Accumulate in long long: the sum cannot signed-overflow, and the
+  // narrowing back to int is only reachable outside the precondition.
+  result.y = static_cast<int>(static_cast<long long>(a.y) + b.y +
+                              (of ? ((ub >> 63) ? -2 : 2) : 0));
   return result;
 }
 
@@ -71,7 +86,9 @@ __host__ __device__ __forceinline__ int95_t operator-(const int95_t a) {
   int95_t result;
   const unsigned long long ux = 0ULL - static_cast<unsigned long long>(a.x);
   result.x = static_cast<long long>(ux);
-  result.y = -a.y + (2 * (result.x == LLONG_MIN));
+  // long long intermediate: -a.y cannot overflow (e.g. a.y == INT_MIN).
+  result.y = static_cast<int>(-static_cast<long long>(a.y) +
+                              2LL * (result.x == LLONG_MIN));
   return result;
 }
 
@@ -103,15 +120,18 @@ __host__ __device__ __forceinline__ bool operator!=(const int95_t a, const int95
 // slot bit-identical regardless of scheduling. x and y use separate
 // native atomics; torn intermediate states are never observed because
 // slots are only read after kernel completion.
+// *slot must start at (0, 0) -- the caller zeroes it before launch.
 __device__ __forceinline__ void atomicSplit(int95_t *slot, const int95_t ival) {
   const unsigned long long ut = static_cast<unsigned long long>(ival.x);
   const unsigned long long prim_old_ull =
       atomicAdd(reinterpret_cast<unsigned long long *>(&slot->x), ut);
   const long long prim_old = static_cast<long long>(prim_old_ull);
   const long long prim_old_plus_x = static_cast<long long>(prim_old_ull + ut);
-  int ival_y = ival.y;
   const bool flip = ((prim_old ^ prim_old_plus_x) < 0LL) && ((prim_old ^ ival.x) >= 0LL);
-  ival_y += flip ? ((ival.x < 0LL) ? -2 : 2) : 0;
+  // long long intermediate, as in operator+: the +/-2 flip correction
+  // cannot signed-overflow ival.y.
+  const int ival_y = static_cast<int>(static_cast<long long>(ival.y) +
+                                      (flip ? ((ival.x < 0LL) ? -2 : 2) : 0));
   if (ival_y) {
     atomicAdd(&slot->y, ival_y);
   }
