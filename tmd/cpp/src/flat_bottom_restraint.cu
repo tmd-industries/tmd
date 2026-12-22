@@ -3,7 +3,6 @@
 #include "k_flat_bottom_restraint.cuh"
 #include "kernel_utils.cuh"
 #include "math_utils.cuh"
-#include <cub/cub.cuh>
 #include <vector>
 
 namespace tmd {
