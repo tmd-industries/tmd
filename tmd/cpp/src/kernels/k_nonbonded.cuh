@@ -21,6 +21,10 @@
 #include "kernel_utils.cuh"
 #include <cassert>
 
+#ifndef FULL_MASK
+#define FULL_MASK 0xffffffff
+#endif
+
 namespace tmd {
 
 void __global__ k_setup_nblist_row_and_column_indices(
@@ -399,6 +403,22 @@ void __device__ v_nonbonded_unified(
   }
 }
 
+// Warp-reduce an int95_t accumulator: shuffle the raw (x, y) components and
+// combine with the carry-corrected operator+ (never component-wise int
+// addition, which would drop x->y carries). int95_t addition is exact and
+// associative, so the result is bit-identical to summing per-thread values.
+// All lanes must participate; every lane holds the warp total on return.
+__device__ __forceinline__ int95_t warp_reduce_int95(const int95_t value) {
+  int95_t reduced = value;
+#pragma unroll
+  for (int offset = 16; offset > 0; offset >>= 1) {
+    const int95_t peer(__shfl_xor_sync(FULL_MASK, reduced.x, offset),
+                       __shfl_xor_sync(FULL_MASK, reduced.y, offset));
+    reduced = reduced + peer;
+  }
+  return reduced;
+}
+
 template <typename RealType, int THREADS_PER_BLOCK, bool COMPUTE_U,
           bool COMPUTE_DU_DX, bool COMPUTE_DU_DP, bool COMPUTE_UPPER_TRIANGLE,
           bool COMPUTE_COL_GRADS>
@@ -524,12 +544,13 @@ void __global__ k_nonbonded_unified(
     tile_idx += stride;
   }
   if (COMPUTE_U) {
-    // Accumulate directly into the per-system energy slot with atomicSplit.
-    // int95_t accumulation is exact and order-independent, so this is
-    // bit-identical to the old BlockReduce + u_buffer + scatter path. The
-    // zero-guard skips the (value-wise no-op) atomics of threads that
-    // processed no tiles. The output region is pre-zeroed by the caller.
-    if (energy_accumulator != int95_t(0, 0)) {
+    // Pre-reduce within the warp (32x fewer atomics on the single hot
+    // per-system slot); lane 0 only does the zero-guarded atomicSplit.
+    // int95_t addition is exact and order-independent, so this is
+    // bit-identical to one atomicSplit per thread. The output region is
+    // pre-zeroed by the caller.
+    energy_accumulator = warp_reduce_int95(energy_accumulator);
+    if (tile_offset == 0 && energy_accumulator != int95_t(0, 0)) {
       atomicSplit(&u[system_idx], energy_accumulator);
     }
   }
