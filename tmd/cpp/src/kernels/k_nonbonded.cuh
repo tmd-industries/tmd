@@ -445,7 +445,16 @@ void __global__ k_nonbonded_unified(
     int95_t *__restrict__ u // [num_systems], pre-zeroed by the caller
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
-                (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0);
+                (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0 &&
+                THREADS_PER_BLOCK % WARP_SIZE == 0,
+                "THREADS_PER_BLOCK must be a power of two <= 256 and a "
+                "multiple of WARP_SIZE");
+  // One warp total per warp, staged for the block-level pre-reduce below.
+  // POD storage: __shared__ int95_t[] is rejected (non-trivial default
+  // constructor); sizeof/alignof(int95_t) == 16/8 (static_asserted) make
+  // this exactly num_warps int95_t slots.
+  __shared__ unsigned long long
+      partials_storage[2 * (THREADS_PER_BLOCK / WARP_SIZE)];
 
   const int system_idx = blockIdx.y;
   if (system_idx >= num_systems) {
@@ -544,14 +553,27 @@ void __global__ k_nonbonded_unified(
     tile_idx += stride;
   }
   if (COMPUTE_U) {
-    // Pre-reduce within the warp (32x fewer atomics on the single hot
-    // per-system slot); lane 0 only does the zero-guarded atomicSplit.
+    // Warp-reduce, stage one partial per warp, then the first warp reduces
+    // the partials: one zero-guarded atomicSplit per block per system.
     // int95_t addition is exact and order-independent, so this is
     // bit-identical to one atomicSplit per thread. The output region is
     // pre-zeroed by the caller.
     energy_accumulator = warp_reduce_int95(energy_accumulator);
-    if (tile_offset == 0 && energy_accumulator != int95_t(0, 0)) {
-      atomicSplit(&u[system_idx], energy_accumulator);
+    int95_t *partials =
+        reinterpret_cast<int95_t *>(partials_storage);
+    if (tile_offset == 0) {
+      partials[threadIdx.x / WARP_SIZE] = energy_accumulator;
+    }
+    __syncthreads();
+    if (threadIdx.x < WARP_SIZE) {
+      constexpr int num_warps = THREADS_PER_BLOCK / WARP_SIZE;
+      const int lane = static_cast<int>(threadIdx.x);
+      int95_t partial =
+          lane < num_warps ? partials[lane] : int95_t(0, 0);
+      partial = warp_reduce_int95(partial);
+      if (lane == 0 && partial != int95_t(0, 0)) {
+        atomicSplit(&u[system_idx], partial);
+      }
     }
   }
 }
