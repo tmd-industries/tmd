@@ -17,6 +17,7 @@
 
 #include "fixed_point.hpp"
 #include "potential.hpp"
+#include <array>
 #include <vector>
 
 namespace tmd {
