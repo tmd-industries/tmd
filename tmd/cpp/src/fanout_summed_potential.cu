@@ -80,9 +80,11 @@ void FanoutSummedPotential<RealType>::execute_device(
   if (d_u) {
     // Sum the per-sub-potential energies into d_u. d_u_buffer_ is laid out
     // as [potential i][system s] (the old d_system_idxs_ scatter mapped
-    // slot num_systems_ * i + s to system s). WRITE semantics, matching the
-    // old EnergyAccumulator::sum_device behavior; int95_t addition is exact
-    // so the summation order is free.
+    // slot num_systems_ * i + s to system s). WRITE semantics (the old
+    // EnergyAccumulator::sum_device accumulated onto d_u when
+    // num_systems_ > 1, but every caller zeroes d_u first, so WRITE is
+    // equivalent); int95_t addition is exact so the summation order is
+    // free.
     k_sum_energy_into_systems<RealType><<<ceil_divide(
                                                num_systems_,
                                                DEFAULT_THREADS_PER_BLOCK),
