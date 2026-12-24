@@ -53,7 +53,7 @@ void CentroidRestraint<RealType>::execute_device(
     const int batches, const int N, const int P, const RealType *d_x,
     const RealType *d_p, const RealType *d_box, unsigned long long *d_du_dx,
     unsigned long long *d_du_dp,
-    __int128 *d_u, // [1]
+    int95_t *d_u, // [1]
     cudaStream_t stream) {
 
   assert(batches == 1);

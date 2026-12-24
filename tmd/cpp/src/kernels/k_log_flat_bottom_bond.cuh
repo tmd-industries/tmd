@@ -35,7 +35,7 @@ void __global__ k_log_flat_bottom_bond(
     const int *__restrict__ bond_idxs,   // [B, 2]
     const int *__restrict__ system_idxs, // [B]
     const RealType beta, unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   // which bond
   const auto b_idx = blockDim.x * blockIdx.x + threadIdx.x;
@@ -86,8 +86,10 @@ void __global__ k_log_flat_bottom_bond(
   if (COMPUTE_U) {
     // RealType u_real = -log(1 - exp(-beta * nrg)) / beta;
     RealType u_real = -stable_log_1_exp_neg(beta * nrg) / beta;
-    // Always set the energy buffer value to ensure buffer is initialized
-    u[b_idx] = FLOAT_TO_FIXED_ENERGY<RealType>(u_real);
+    // Accumulate directly into the per-system energy slot (zeroed by
+    // execute_device before launch); int95_t accumulation is exact, so
+    // this is bit-identical to the old per-bond buffer + reduction.
+    atomicSplit(&u[system_idx], FLOAT_TO_FIXED_ENERGY<RealType>(u_real));
   }
 
   // If in the flat bottom region, exit after computing energies

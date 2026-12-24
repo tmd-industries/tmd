@@ -17,7 +17,6 @@
 #include "k_exchange.cuh"
 #include "k_fixed_point.cuh"
 #include <assert.h>
-#include <cub/cub.cuh>
 
 namespace tmd {
 
@@ -45,29 +44,30 @@ template void __global__ k_copy_batch<double>(const int N, const int batch_size,
                                               const double *__restrict__ src,
                                               double *__restrict__ dest);
 
-template void __global__ k_copy_batch<__int128>(
-    const int N, const int batch_size, const __int128 *__restrict__ src,
-    __int128 *__restrict__ dest);
+template void __global__ k_copy_batch<int95_t>(const int N,
+                                               const int batch_size,
+                                               const int95_t *__restrict__ src,
+                                               int95_t *__restrict__ dest);
 
 template <typename RealType>
 void __global__ k_convert_energies_to_log_weights(
-    const int N, const RealType inv_beta, const __int128 *__restrict__ energies,
+    const int N, const RealType inv_beta, const int95_t *__restrict__ energies,
     RealType *__restrict__ log_weights) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   while (idx < N) {
-    __int128 energy = energies[idx];
+    int95_t energy = energies[idx];
     log_weights[idx] = fixed_point_overflow(energy)
                            ? static_cast<RealType>(INFINITY)
-                           : inv_beta * FIXED_TO_FLOAT<RealType>(energy);
+                           : inv_beta * FIXED_ENERGY_TO_FLOAT<RealType>(energy);
     idx += gridDim.x * blockDim.x;
   }
 }
 
 template void __global__ k_convert_energies_to_log_weights<float>(
-    const int N, const float inv_beta, const __int128 *__restrict__ energies,
+    const int N, const float inv_beta, const int95_t *__restrict__ energies,
     float *__restrict__ log_weights);
 template void __global__ k_convert_energies_to_log_weights<double>(
-    const int N, const double inv_beta, const __int128 *__restrict__ energies,
+    const int N, const double inv_beta, const int95_t *__restrict__ energies,
     double *__restrict__ log_weights);
 
 // k_setup_proposals takes a set of sampled indices and constructs buffers
@@ -120,11 +120,11 @@ void __global__ k_store_exchange_move(
     const int *__restrict__ segment_offsets,       // [batch_size + 1]
     const RealType *__restrict__ moved_coords,     // [num_atoms_in_each_mol, 3]
     RealType *__restrict__ dest_coords,            // [N, 3]
-    __int128 *__restrict__ before_energies,        // [num_target_mols]
-    __int128 *__restrict__ after_energies, // [batch_size, num_target_mols]
-    int *__restrict__ rand_offset,         // [1]
-    int *__restrict__ inner_flags,         // [num_target_mols] or nullptr
-    size_t *__restrict__ num_accepted      // [1]
+    int95_t *__restrict__ before_energies,         // [num_target_mols]
+    int95_t *__restrict__ after_energies, // [batch_size, num_target_mols]
+    int *__restrict__ rand_offset,        // [1]
+    int *__restrict__ inner_flags,        // [num_target_mols] or nullptr
+    size_t *__restrict__ num_accepted     // [1]
 ) {
   // Note that this kernel does not handle multiple proposals, expects that the
   // proposals have been reduced down to a single proposal beforehand.
@@ -264,24 +264,25 @@ template void __global__ k_compute_box_volume<float>(
     float *__restrict__ output_volume // [1]
 );
 
-// k_adjust_energies takes a set of molecule energies and either subtracts
-// (Negated=true) or adds (Negated=false) the sum of the per atom energies for
-// the molecules from some initial energy. This is used to do the transposition
-// trick where we subtract off the energy contribution of the moved atom
-// followed by adding back in the energy of the sampled mol in the new position.
-// Does NOT special case the energy of the sampled mol and instead use
-// `k_set_sampled_energy_block`.
+// k_adjust_energies subtracts (Negated=true) or adds (Negated=false) each
+// molecule's summed per-atom energies from an initial energy: the
+// transposition trick that removes the moved atom's contribution, then
+// adds back the sampled mol's energy at the new position. The sampled mol
+// is not special-cased here; `k_set_sampled_energy_block` fills it (after
+// `k_zero_sampled_energy_slots` zeroes its slots). Each (batch, mol) slot
+// is accumulated into with atomicSplit; int95_t accumulation is exact, so
+// results are bit-identical to the previous single-writer +=.
 template <typename RealType, bool Negated>
 void __global__ k_adjust_energies(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ mol_atoms_idxs,
     const int *__restrict__ mol_offsets,
     const RealType *__restrict__ per_atom_energies,
-    __int128 *__restrict__ mol_energies // [batch_size, num_energies]
+    int95_t *__restrict__ mol_energies // [batch_size, num_energies]
 ) {
 
   int idx_in_batch = blockIdx.y;
-  __int128 energy_accumulator;
+  int95_t energy_accumulator;
   while (idx_in_batch < batch_size) {
 
     int mol_idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -303,8 +304,8 @@ void __global__ k_adjust_energies(
         }
       }
 
-      mol_energies[idx_in_batch * num_energies + mol_idx] +=
-          Negated ? -energy_accumulator : energy_accumulator;
+      atomicSplit(&mol_energies[idx_in_batch * num_energies + mol_idx],
+                  Negated ? -energy_accumulator : energy_accumulator);
 
       mol_idx += gridDim.x * blockDim.x;
     }
@@ -318,41 +319,59 @@ template void __global__ k_adjust_energies<float, 0>(
     const int num_energies, const int *__restrict__ mol_atoms_idxs,
     const int *__restrict__ mol_offsets,
     const float *__restrict__ per_atom_energies,
-    __int128 *__restrict__ mol_energies);
+    int95_t *__restrict__ mol_energies);
 template void __global__ k_adjust_energies<float, 1>(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ mol_atoms_idxs,
     const int *__restrict__ mol_offsets,
     const float *__restrict__ per_atom_energies,
-    __int128 *__restrict__ mol_energies);
+    int95_t *__restrict__ mol_energies);
 template void __global__ k_adjust_energies<double, 0>(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ mol_atoms_idxs,
     const int *__restrict__ mol_offsets,
     const double *__restrict__ per_atom_energies,
-    __int128 *__restrict__ mol_energies);
+    int95_t *__restrict__ mol_energies);
 template void __global__ k_adjust_energies<double, 1>(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ mol_atoms_idxs,
     const int *__restrict__ mol_offsets,
     const double *__restrict__ per_atom_energies,
-    __int128 *__restrict__ mol_energies);
+    int95_t *__restrict__ mol_energies);
 
+// Zeroes the sampled mol energy slots so k_set_sampled_energy_block can
+// accumulate the sampled mol energy into them with atomicSplit. One thread
+// per batch; the slots are scattered (samples[b]), so this cannot be a
+// memset of the whole buffer (the other slots hold adjusted energies).
+void __global__
+k_zero_sampled_energy_slots(const int batch_size, const int num_energies,
+                            const int *__restrict__ samples, // [batch_size]
+                            int95_t *__restrict__ mol_energies) {
+  int idx_in_batch = blockIdx.x * blockDim.x + threadIdx.x;
+  while (idx_in_batch < batch_size) {
+    int mol_idx = samples[idx_in_batch];
+    mol_energies[static_cast<long long>(idx_in_batch) * num_energies +
+                 mol_idx] = 0;
+    idx_in_batch += gridDim.x * blockDim.x;
+  }
+}
+
+// Accumulates the energy of the sampled mol of each batch directly into
+// mol_energies[b * num_energies + samples[b]] via atomicSplit. Each thread
+// sums its share of the per atom energies in a register and issues a single
+// atomic per (thread, batch); the target slots are pre-zeroed by
+// k_zero_sampled_energy_slots, reproducing the WRITE semantics of the old
+// block/reduce two-stage path.
 template <typename RealType, int THREADS_PER_BLOCK>
 void __global__ k_set_sampled_energy_block(
     const int N, const int batch_size, const int mol_size,
     const int num_energies,
     const int *__restrict__ target_atoms, // [batch_size, mol_size]
+    const int *__restrict__ samples,      // [batch_size]
     const RealType *__restrict__ per_atom_energies,
-    __int128 *__restrict__ intermediate_accum // [batch_size, ceil_divide(N,
-                                              // THREADS_PER_BLOCK)]
+    int95_t *__restrict__ mol_energies // [batch_size, num_energies]
 ) {
-  __int128 accumulator;
-
-  using BlockReduce = cub::BlockReduce<__int128, THREADS_PER_BLOCK>;
-
-  // Allocate shared memory for BlockReduce
-  __shared__ typename BlockReduce::TempStorage temp_storage;
+  int95_t accumulator;
 
   int idx_in_batch = blockIdx.y;
 
@@ -373,11 +392,14 @@ void __global__ k_set_sampled_energy_block(
       }
       atom_idx += gridDim.x * blockDim.x;
     }
-    // Sum's return value is only valid in thread 0
-    __int128 aggregate = BlockReduce(temp_storage).Sum(accumulator);
-    __syncthreads();
-    if (threadIdx.x == 0) {
-      intermediate_accum[idx_in_batch * gridDim.x + blockIdx.x] = aggregate;
+    // Single atomic per thread into the pre-zeroed sampled slot; skip the
+    // atomic when this thread accumulated nothing (tail threads).
+    if (accumulator.x != 0 || accumulator.y != 0) {
+      int mol_idx = samples[idx_in_batch];
+      atomicSplit(
+          &mol_energies[static_cast<long long>(idx_in_batch) * num_energies +
+                        mol_idx],
+          accumulator);
     }
     idx_in_batch += gridDim.y * blockDim.y;
   }
@@ -386,64 +408,16 @@ void __global__ k_set_sampled_energy_block(
 template void __global__ k_set_sampled_energy_block<float, 512>(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ target_atoms,
+    const int *__restrict__ samples,
     const float *__restrict__ per_atom_energies,
-    __int128 *__restrict__ intermediate_accum);
+    int95_t *__restrict__ mol_energies);
 
 template void __global__ k_set_sampled_energy_block<double, 512>(
     const int N, const int batch_size, const int mol_size,
     const int num_energies, const int *__restrict__ target_atoms,
+    const int *__restrict__ samples,
     const double *__restrict__ per_atom_energies,
-    __int128 *__restrict__ intermediate_accum);
-
-template <int THREADS_PER_BLOCK>
-void __global__ k_set_sampled_energy_reduce(
-    const int batch_size, const int num_energies, const int num_intermediates,
-    const int *__restrict__ samples, // [batch_size]
-    const __int128
-        *__restrict__ intermediate_accum, // [batch_size, num_intermediates]
-    __int128 *__restrict__ mol_energies   // [batch_size, num_energies]
-) {
-  __int128 accumulator;
-
-  using BlockReduce = cub::BlockReduce<__int128, THREADS_PER_BLOCK>;
-
-  // Allocate shared memory for BlockReduce
-  __shared__ typename BlockReduce::TempStorage temp_storage;
-
-  // One y block per set of energies, used instead of x block to avoid nuance of
-  // setting idx based only on the thread idx
-  int idx_in_batch = blockIdx.y;
-
-  while (idx_in_batch < batch_size) {
-    int offset = idx_in_batch * num_intermediates;
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-
-    // Zero all of the accumulators
-    accumulator = 0;
-    while (idx < num_intermediates) {
-      accumulator += intermediate_accum[offset + idx];
-      idx += gridDim.x * blockDim.x;
-    }
-    // Each block reduces on a specific set of energies which is why just
-    // threadIdx.x Sum's return value is only valid in thread 0
-    __int128 aggregate = BlockReduce(temp_storage).Sum(accumulator);
-    __syncthreads();
-    if (threadIdx.x == 0) {
-      int mol_idx = samples[idx_in_batch];
-      mol_energies[idx_in_batch * num_energies + mol_idx] = aggregate;
-    }
-
-    idx_in_batch += gridDim.y * blockDim.y;
-  }
-}
-
-template void __global__ k_set_sampled_energy_reduce<512>(
-    const int batch_size, const int num_intermediates, const int num_energies,
-    const int *__restrict__ samples, // [batch_size]
-    const __int128
-        *__restrict__ intermediate_accum, // [batch_size, num_intermediates]
-    __int128 *__restrict__ mol_energies   // [batch_size, num_energies]
-);
+    int95_t *__restrict__ mol_energies);
 
 template <typename RealType>
 void __global__
@@ -983,11 +957,11 @@ template void __global__ k_store_exchange_move<float>(
     const int *__restrict__ segment_offsets,       // [batch_size + 1]
     const float *__restrict__ moved_coords,        // [num_atoms_in_each_mol, 3]
     float *__restrict__ dest_coords,               // [N, 3]
-    __int128 *__restrict__ before_energies,        // [num_target_mols]
-    __int128 *__restrict__ after_energies, // [batch_size, num_target_mols]
-    int *__restrict__ rand_offset,         // [1]
-    int *__restrict__ inner_flags,         // [num_target_mols] or nullptr
-    size_t *__restrict__ num_accepted      // [1]
+    int95_t *__restrict__ before_energies,         // [num_target_mols]
+    int95_t *__restrict__ after_energies, // [batch_size, num_target_mols]
+    int *__restrict__ rand_offset,        // [1]
+    int *__restrict__ inner_flags,        // [num_target_mols] or nullptr
+    size_t *__restrict__ num_accepted     // [1]
 );
 
 template void __global__ k_store_exchange_move<double>(
@@ -998,11 +972,11 @@ template void __global__ k_store_exchange_move<double>(
     const int *__restrict__ segment_offsets,       // [batch_size + 1]
     const double *__restrict__ moved_coords,       // [num_atoms_in_each_mol, 3]
     double *__restrict__ dest_coords,              // [N, 3]
-    __int128 *__restrict__ before_energies,        // [num_target_mols]
-    __int128 *__restrict__ after_energies, // [batch_size, num_target_mols]
-    int *__restrict__ rand_offset,         // [1]
-    int *__restrict__ inner_flags,         // [num_target_mols] or nullptr
-    size_t *__restrict__ num_accepted      // [1]
+    int95_t *__restrict__ before_energies,         // [num_target_mols]
+    int95_t *__restrict__ after_energies, // [batch_size, num_target_mols]
+    int *__restrict__ rand_offset,        // [1]
+    int *__restrict__ inner_flags,        // [num_target_mols] or nullptr
+    size_t *__restrict__ num_accepted     // [1]
 );
 
 } // namespace tmd

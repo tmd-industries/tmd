@@ -18,7 +18,7 @@
 
 #include "bound_potential.hpp"
 #include "curand_kernel.h"
-#include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "mover.hpp"
 #include "streamed_potential_runner.hpp"
 #include <memory>
@@ -82,11 +82,11 @@ protected:
   int *d_num_attempted_;
   int *d_num_accepted_;
 
-  __int128 *d_u_buffer_;
-  __int128 *d_u_proposed_buffer_;
+  int95_t *d_u_buffer_;
+  int95_t *d_u_proposed_buffer_;
 
-  __int128 *d_init_u_;
-  __int128 *d_final_u_;
+  int95_t *d_init_u_;
+  int95_t *d_final_u_;
 
   RealType *d_volume_;
   RealType *d_volume_delta_;
@@ -96,8 +96,6 @@ protected:
   RealType *d_x_proposed_;
   RealType *d_box_proposed_;
 
-  int *d_system_idxs_;
-
   int *d_atom_idxs_;   // grouped index to atom coords
   int *d_mol_idxs_;    // grouped index to molecule index
   int *d_mol_offsets_; // Offset of molecules to determine size of mols
@@ -106,8 +104,6 @@ protected:
                                     // ensure deterministic behavior
 
   StreamedPotentialRunner<RealType> runner_;
-
-  EnergyAccumulator nrg_accum_;
 };
 
 } // namespace tmd

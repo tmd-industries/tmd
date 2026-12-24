@@ -30,7 +30,6 @@ HarmonicTorsion<RealType>::HarmonicTorsion(
     )
     : num_systems_(num_systems), num_atoms_(num_atoms),
       max_idxs_(torsion_idxs.size() / IDXS_DIM), cur_num_idxs_(max_idxs_),
-      nrg_accum_(num_systems_, cur_num_idxs_),
       kernel_ptrs_({// U: Compute U
                     // X: Compute DU_DX
                     // P: Compute DU_DP           U  X  P
@@ -70,8 +69,6 @@ HarmonicTorsion<RealType>::HarmonicTorsion(
                        cur_num_idxs_ * IDXS_DIM * sizeof(*d_torsion_idxs_),
                        cudaMemcpyHostToDevice));
 
-  cudaSafeMalloc(&d_u_buffer_, cur_num_idxs_ * sizeof(*d_u_buffer_));
-
   cudaSafeMalloc(&d_system_idxs_, cur_num_idxs_ * sizeof(*d_system_idxs_));
   gpuErrchk(cudaMemcpy(d_system_idxs_, &system_idxs[0],
                        cur_num_idxs_ * sizeof(*d_system_idxs_),
@@ -80,7 +77,6 @@ HarmonicTorsion<RealType>::HarmonicTorsion(
 
 template <typename RealType> HarmonicTorsion<RealType>::~HarmonicTorsion() {
   gpuErrchk(cudaFree(d_torsion_idxs_));
-  gpuErrchk(cudaFree(d_u_buffer_));
   gpuErrchk(cudaFree(d_system_idxs_));
 };
 
@@ -88,13 +84,21 @@ template <typename RealType>
 void HarmonicTorsion<RealType>::execute_device(
     const int batches, const int N, const int P, const RealType *d_x,
     const RealType *d_p, const RealType *d_box, unsigned long long *d_du_dx,
-    unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream) {
+    unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream) {
 
   const int tpb = DEFAULT_THREADS_PER_BLOCK;
   const int blocks = ceil_divide(cur_num_idxs_, tpb);
 
   if (N != num_atoms_) {
     throw std::runtime_error("N != num_atoms_");
+  }
+
+  if (d_u) {
+    // The kernel accumulates term energies directly into d_u[system_idx]
+    // with atomicSplit, so the output region must start at zero. Zeroing
+    // here (rather than only when there are terms) also gives the "no terms
+    // -> zero energy" semantics the old reduction produced.
+    gpuErrchk(cudaMemsetAsync(d_u, 0, num_systems_ * sizeof(*d_u), stream));
   }
 
   if (blocks > 0) {
@@ -112,14 +116,8 @@ void HarmonicTorsion<RealType>::execute_device(
 
     kernel_ptrs_[kernel_idx]<<<blocks, tpb, 0, stream>>>(
         num_atoms_, cur_num_idxs_, d_x, d_box, d_p, d_torsion_idxs_,
-        d_system_idxs_, d_du_dx, d_du_dp,
-        d_u == nullptr ? nullptr : d_u_buffer_);
+        d_system_idxs_, d_du_dx, d_du_dp, d_u);
     gpuErrchk(cudaPeekAtLastError());
-
-    if (d_u) {
-      nrg_accum_.sum_device(cur_num_idxs_, d_u_buffer_, d_system_idxs_, d_u,
-                            stream);
-    }
   }
 };
 

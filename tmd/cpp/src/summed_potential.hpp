@@ -16,7 +16,7 @@
 #pragma once
 
 #include "device_buffer.hpp"
-#include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include "stream_manager.hpp"
 #include <memory>
@@ -32,10 +32,8 @@ private:
   const std::vector<int> params_sizes_;
   const int P_; // sum(params_sizes)
   const bool parallel_;
-  DeviceBuffer<__int128> d_u_buffer_;
+  DeviceBuffer<int95_t> d_u_buffer_;
   StreamManager manager_;
-
-  EnergyAccumulator nrg_accum_;
 
 public:
   SummedPotential(
@@ -52,7 +50,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   void du_dp_fixed_to_float(const int N, const int P,

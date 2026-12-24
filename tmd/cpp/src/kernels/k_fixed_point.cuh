@@ -120,30 +120,16 @@ FLOAT_TO_FIXED_BONDED(RealType v) {
   return static_cast<unsigned long long>(real_to_int64_symmetric(v * exponent));
 }
 
-/* FLOAT_TO_FIXED_ENERGY converts floating point energies into fixed point.
- * Values beyond LLONG_MAX/LLONG_MIN (or non-finite) will be capped to
- * LLONG_MAX. This is accumulated into __int128 which handles the
- * positive/negative overflows, allows to account for overflows triggered by the
- * summation of energies.
- *
- * The energy values are only considered valid between the values LLONG_MIN and
- * LLONG_MAX, and we use __int128 to be able to detect that the energies are
- * invalid. If there are individual interactions that are overflows (beyond
- * limit or non-finite) we set LLONG_MAX to be the value. This way the energy is
- * beyond the bounds and only exclusion cancellations (only done between
- * IxnGroups and NonbondedPairList<..., true>) do not trigger invalid energies.
- * In the case where all interactions are within the bounds, we can still
- * overflows due to summation which int128 allows us to detect.
- *
- * Example of Summation overflow
- * -----------------------------
- * accumulated_energy = sum([LLONG_MAX - 1, LLONG_MAX - 1])
- * (__int128)accumulated_energy > LLONG_MAX  - Correctly detects that energies
- * are beyond valid range (long long)accumulated_energy > LLONG_MAX - Overflows
- * and results in seemingly valid energies
+/* FLOAT_TO_FIXED_ENERGY converts a floating-point energy to int95_t fixed
+ * point (V = y * 2^63 + x, see energy_fixed_point.hpp). Non-finite or
+ * out-of-range values become the LLONG_MAX sentinel so invalid energies
+ * cannot silently cancel out; exclusion cancellations (between IxnGroups
+ * and NonbondedPairList<..., true>) are the only allowed exception.
+ * Summing in-range values can still overflow; int95_t carries that
+ * overflow (y != 0), which fixed_point_overflow() detects.
  */
 template <typename RealType>
-__int128 __device__ __forceinline__ FLOAT_TO_FIXED_ENERGY(RealType u_orig) {
+int95_t __device__ __forceinline__ FLOAT_TO_FIXED_ENERGY(RealType u_orig) {
   RealType u = u_orig * FIXED_EXPONENT;
   // All clashes (beyond representation of long long) are treated as LLONG_MAX,
   // to avoid clashes of different signs but non-identical values cancelling
@@ -151,9 +137,9 @@ __int128 __device__ __forceinline__ FLOAT_TO_FIXED_ENERGY(RealType u_orig) {
   if (!isfinite(u) ||
       static_cast<__int128>(u) >= static_cast<__int128>(LLONG_MAX) ||
       static_cast<__int128>(u) <= static_cast<__int128>(LLONG_MIN)) {
-    return static_cast<__int128>(LLONG_MAX);
+    return int95_t(LLONG_MAX, 0);
   } else {
-    return static_cast<__int128>(real_to_int64(u));
+    return int95_t(real_to_int64(u), 0);
   }
 }
 

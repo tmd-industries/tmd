@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include <array>
 #include <vector>
@@ -36,7 +36,7 @@ class NonbondedPairList : public Potential<RealType> {
       const int *__restrict__ idxs, const int *__restrict__ system_idxs,
       const RealType *__restrict__ scales, const RealType cutoff,
       unsigned long long *__restrict__ du_dx,
-      unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer);
+      unsigned long long *__restrict__ du_dp, int95_t *__restrict__ d_u);
 
 private:
   const int num_systems_;
@@ -46,13 +46,9 @@ private:
 
   const RealType cutoff_;
 
-  __int128 *d_u_buffer_; // [M]
-
   int *d_pair_idxs_;   // [M, 2]
   int *d_system_idxs_; // [M]
   RealType *d_scales_; // [M, 2]
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_nonbonded_pairlist_fn, 8> kernel_ptrs_;
 
@@ -71,7 +67,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   virtual int num_systems() const override;

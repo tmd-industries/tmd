@@ -29,7 +29,7 @@ void __global__ k_harmonic_bond(
     const int *__restrict__ bond_idxs,        // [B, 2]
     const int *__restrict__ bond_system_idxs, // [B],
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   int b_idx = blockDim.x * blockIdx.x + threadIdx.x;
 
@@ -80,7 +80,12 @@ void __global__ k_harmonic_bond(
     }
 
     if (COMPUTE_U) {
-      u[b_idx] = FLOAT_TO_FIXED_ENERGY<RealType>(kb / 2 * db * db);
+      // Accumulate directly into the per-system energy slot. int95_t
+      // accumulation is exact (order-independent), so this is bit-identical
+      // to the old per-bond buffer + EnergyAccumulator reduction. The output
+      // region is zeroed by execute_device before this kernel launches.
+      atomicSplit(&u[system_idx],
+                  FLOAT_TO_FIXED_ENERGY<RealType>(kb / 2 * db * db));
     }
     b_idx += gridDim.x * blockDim.x;
   }

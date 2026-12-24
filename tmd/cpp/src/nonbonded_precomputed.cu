@@ -20,7 +20,6 @@
 #include "kernels/k_nonbonded_common.cuh"
 #include "math_utils.cuh"
 #include "nonbonded_precomputed.hpp"
-#include <cub/cub.cuh>
 #include <vector>
 
 namespace tmd {
@@ -30,7 +29,7 @@ NonbondedPairListPrecomputed<RealType>::NonbondedPairListPrecomputed(
     const int num_systems, const int num_atoms, const std::vector<int> &idxs,
     const std::vector<int> &system_idxs, const RealType cutoff)
     : num_systems_(num_systems), num_atoms_(num_atoms), B_(idxs.size() / 2),
-      cutoff_(cutoff), nrg_accum_(num_systems_, B_),
+      cutoff_(cutoff),
       kernel_ptrs_({// enumerate over every possible kernel combination
                     // U: Compute U
                     // X: Compute DU_DX
@@ -68,8 +67,6 @@ NonbondedPairListPrecomputed<RealType>::NonbondedPairListPrecomputed(
   gpuErrchk(cudaMemcpy(d_idxs_, &idxs[0], B_ * 2 * sizeof(*d_idxs_),
                        cudaMemcpyHostToDevice));
 
-  cudaSafeMalloc(&d_u_buffer_, B_ * sizeof(*d_u_buffer_));
-
   cudaSafeMalloc(&d_system_idxs_, B_ * sizeof(*d_system_idxs_));
 
   gpuErrchk(cudaMemcpy(d_system_idxs_, &system_idxs[0],
@@ -80,14 +77,13 @@ template <typename RealType>
 NonbondedPairListPrecomputed<RealType>::~NonbondedPairListPrecomputed() {
   gpuErrchk(cudaFree(d_idxs_));
   gpuErrchk(cudaFree(d_system_idxs_));
-  gpuErrchk(cudaFree(d_u_buffer_));
 };
 
 template <typename RealType>
 void NonbondedPairListPrecomputed<RealType>::execute_device(
     const int batches, const int N, const int P, const RealType *d_x,
     const RealType *d_p, const RealType *d_box, unsigned long long *d_du_dx,
-    unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream) {
+    unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream) {
 
   if (N != num_atoms_) {
     throw std::runtime_error("N != num_atoms_");
@@ -98,6 +94,14 @@ void NonbondedPairListPrecomputed<RealType>::execute_device(
         std::to_string(PARAMS_PER_PAIR) + "*B, got P=" + std::to_string(P) +
         ", " + std::to_string(PARAMS_PER_PAIR) +
         "*B=" + std::to_string(PARAMS_PER_PAIR * B_));
+  }
+
+  if (d_u) {
+    // The kernel accumulates pair energies directly into d_u[system_idx]
+    // with atomicSplit, so the output region must start at zero. Zeroing
+    // here (rather than only when there are pairs) also gives the "no pairs
+    // -> zero energy" semantics the old reduction produced.
+    gpuErrchk(cudaMemsetAsync(d_u, 0, num_systems_ * sizeof(*d_u), stream));
   }
 
   if (B_ > 0) {
@@ -111,14 +115,8 @@ void NonbondedPairListPrecomputed<RealType>::execute_device(
 
     kernel_ptrs_[kernel_idx]<<<blocks, tpb, 0, stream>>>(
         num_atoms_, B_, d_x, d_p, d_box, d_idxs_, d_system_idxs_, cutoff_,
-        d_du_dx, d_du_dp, d_u == nullptr ? nullptr : d_u_buffer_);
+        d_du_dx, d_du_dp, d_u);
     gpuErrchk(cudaPeekAtLastError());
-
-    if (d_u) {
-      nrg_accum_.sum_device(B_, d_u_buffer_,
-                            num_systems_ > 1 ? d_system_idxs_ : nullptr, d_u,
-                            stream);
-    }
   }
 };
 

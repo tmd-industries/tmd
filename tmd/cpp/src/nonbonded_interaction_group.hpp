@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "hilbert_sort.hpp"
 #include "neighborlist.hpp"
 #include "nonbonded_common.hpp"
@@ -34,8 +34,7 @@ class NonbondedInteractionGroup : public Potential<RealType> {
 
   typedef void (*k_nonbonded_fn)(
       const int num_systems, const int N, const int max_index,
-      const int u_buffer_stride, const size_t ixn_atoms_stride,
-      const unsigned int *row_indice_counts,
+      const size_t ixn_atoms_stride, const unsigned int *row_indice_counts,
       const unsigned int *__restrict__ ixn_count,
       const unsigned int *__restrict__ d_atom_idxs,
       const RealType *__restrict__ coords, const RealType *__restrict__ params,
@@ -43,7 +42,7 @@ class NonbondedInteractionGroup : public Potential<RealType> {
       const int *__restrict__ ixn_tiles,
       const unsigned int *__restrict__ ixn_atoms,
       unsigned long long *__restrict__ du_dx,
-      unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer);
+      unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u);
 
 private:
   const int num_systems_;
@@ -52,8 +51,6 @@ private:
 
   const NonbondedInteractionType interaction_type_;
   bool compute_col_grads_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_nonbonded_fn, 32> kernel_ptrs_;
 
@@ -78,8 +75,6 @@ private:
   Neighborlist<RealType> nblist_;
 
   RealType nblist_padding_;
-  __int128 *d_u_buffer_;   // [num_systems, NONBONDED_KERNEL_BLOCKS]
-  int *d_system_idxs_;     // [num_systems, NONBONDED_KERNEL_BLOCKS]
   RealType *d_nblist_x_;   // coords which were used to compute the nblist
   RealType *d_nblist_box_; // box which was used to rebuild the nblist
   int *m_rebuild_nblist_;  // mapped, zero-copy memory
@@ -156,7 +151,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   void du_dp_fixed_to_float(const int N, const int P,

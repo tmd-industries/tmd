@@ -15,7 +15,7 @@ void __global__ k_flat_bottom_restraint(
     const int *__restrict__ system_idxs,           // [R]
     const RealType *__restrict__ restraint_coords, // [R, 3]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   // which restraint
   auto idx = blockDim.x * blockIdx.x + threadIdx.x;
@@ -57,8 +57,10 @@ void __global__ k_flat_bottom_restraint(
     if (COMPUTE_U) {
       RealType u_real = compute_flat_bottom_energy<RealType>(k, r, rmin, rmax);
 
-      // Always set the energy buffer value to ensure buffer is initialized
-      u[idx] = FLOAT_TO_FIXED_ENERGY<RealType>(u_real);
+      // Accumulate directly into the per-system energy slot (zeroed by
+      // execute_device before launch); int95_t accumulation is exact, so
+      // this is bit-identical to the old per-restraint buffer + reduction.
+      atomicSplit(&u[system_idx], FLOAT_TO_FIXED_ENERGY<RealType>(u_real));
     }
     if (COMPUTE_DU_DP || COMPUTE_DU_DX) {
       if (r_gt_rmax != 0 || r_lt_rmin != 0) {

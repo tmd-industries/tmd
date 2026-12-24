@@ -49,18 +49,18 @@ NonbondedMolEnergyPotential<RealType>::NonbondedMolEnergyPotential(
   d_target_mol_offsets_.realloc(target_flattened_groups[2].size());
   d_target_mol_offsets_.copy_from(&target_flattened_groups[2][0]);
 
-  // Need per atom energies per block to account for accumulating between
-  // different x blocks that have the same y block index
-  d_atom_energy_buffer_.realloc(d_target_atom_idxs_.length * BLOCK_SIZE);
+  // One energy slot per target atom; the first kernel atomicSplit-accumulates
+  // pair contributions into it, and it is zeroed before every launch.
+  d_atom_energy_buffer_.realloc(d_target_atom_idxs_.length);
 };
 
 template <typename RealType>
 void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
     const int N, const int target_mols,
-    const RealType *d_coords,    // [N, 3]
-    const RealType *d_params,    // [N, PARAMS_PER_ATOM]
-    const RealType *d_box,       // [3, 3]
-    __int128 *d_output_energies, // [target_mols]
+    const RealType *d_coords,   // [N, 3]
+    const RealType *d_params,   // [N, PARAMS_PER_ATOM]
+    const RealType *d_box,      // [3, 3]
+    int95_t *d_output_energies, // [target_mols]
     cudaStream_t stream) {
   if (N != N_) {
     throw std::runtime_error("N != N_");
@@ -74,6 +74,7 @@ void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
   // Brute force num_target_atoms X all atoms
   dim3 dimGrid(BLOCK_SIZE, BLOCK_SIZE, 1);
 
+  // Zero the per-atom energy slots before the atomicSplit accumulation
   gpuErrchk(cudaMemsetAsync(d_atom_energy_buffer_.data, 0,
                             d_atom_energy_buffer_.size(), stream));
 
@@ -86,15 +87,16 @@ void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
           d_atom_energy_buffer_.data);
   gpuErrchk(cudaPeekAtLastError());
 
-  k_accumulate_atom_energies_to_per_mol_energies<RealType, BLOCK_SIZE>
-      <<<target_mols, BLOCK_SIZE, 0, stream>>>(
+  // One thread per mol sequentially sums its atoms' energies (WRITE)
+  k_accumulate_atom_energies_to_per_mol_energies<RealType>
+      <<<ceil_divide(target_mols, BLOCK_SIZE), BLOCK_SIZE, 0, stream>>>(
           target_mols, d_target_mol_offsets_.data, d_atom_energy_buffer_.data,
           d_output_energies);
   gpuErrchk(cudaPeekAtLastError());
 }
 
 template <typename RealType>
-std::vector<__int128> NonbondedMolEnergyPotential<RealType>::mol_energies_host(
+std::vector<int95_t> NonbondedMolEnergyPotential<RealType>::mol_energies_host(
     const int N, const int P, const RealType *h_coords,
     const RealType *h_params, const RealType *h_box) {
   DeviceBuffer<RealType> d_coords(N * 3);
@@ -104,9 +106,9 @@ std::vector<__int128> NonbondedMolEnergyPotential<RealType>::mol_energies_host(
   DeviceBuffer<RealType> d_box(3 * 3);
   d_box.copy_from(h_box);
 
-  DeviceBuffer<__int128> d_output(num_target_mols_);
+  DeviceBuffer<int95_t> d_output(num_target_mols_);
 
-  std::vector<__int128> h_output(num_target_mols_);
+  std::vector<int95_t> h_output(num_target_mols_);
 
   cudaStream_t stream = static_cast<cudaStream_t>(0);
 

@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include <array>
 #include <vector>
@@ -29,7 +29,7 @@ template <typename RealType> class HarmonicAngle : public Potential<RealType> {
       const RealType *__restrict__ box, const RealType *__restrict__ params,
       const int *__restrict__ idxs, const int *__restrict__ system_idxs,
       unsigned long long *__restrict__ du_dx,
-      unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer);
+      unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u_buffer);
 
 private:
   const int num_systems_;
@@ -38,9 +38,6 @@ private:
   int cur_num_idxs_;
   int *d_angle_idxs_;  // [max_idxs_, 3]
   int *d_system_idxs_; // [max_idxs_]
-  __int128 *d_u_buffer_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_angle_fn, 8> kernel_ptrs_;
 
@@ -58,7 +55,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   virtual int num_systems() const override;

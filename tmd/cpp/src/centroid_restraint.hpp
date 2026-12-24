@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include <vector>
 
@@ -29,7 +30,7 @@ private:
   unsigned long long *d_centroid_a_;
   unsigned long long *d_centroid_b_;
 
-  __int128 *d_u_buffer_;
+  int95_t *d_u_buffer_;
 
   int N_A_;
   int N_B_;
@@ -48,7 +49,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx,
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 };
 

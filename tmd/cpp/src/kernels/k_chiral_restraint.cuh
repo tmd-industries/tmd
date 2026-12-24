@@ -28,7 +28,7 @@ void __global__ k_chiral_atom_restraint(
     const int *__restrict__ idxs,        // [R, 4]
     const int *__restrict__ system_idxs, // [R]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   const auto r_idx = blockDim.x * blockIdx.x + threadIdx.x;
 
@@ -65,11 +65,15 @@ void __global__ k_chiral_atom_restraint(
                          x3_grad);
   RealType k_restr = params[r_idx];
 
-  // Always set the energies to avoid getting uninitialized values
+  // Accumulate directly into the per-system energy slot (zeroed by
+  // execute_device before launch); int95_t accumulation is exact, so this
+  // is bit-identical to the old per-restraint buffer + reduction. The
+  // FLOAT_TO_FIXED_BONDED conversion is preserved exactly.
   if (COMPUTE_U) {
-    u[r_idx] = vol > static_cast<RealType>(0.0)
-                   ? FLOAT_TO_FIXED_BONDED<RealType>(k_restr * vol * vol)
-                   : 0;
+    atomicSplit(&u[system_idx],
+                vol > static_cast<RealType>(0.0)
+                    ? FLOAT_TO_FIXED_BONDED<RealType>(k_restr * vol * vol)
+                    : 0);
   }
 
   if (k_restr == 0) {
@@ -128,7 +132,7 @@ void __global__ k_chiral_bond_restraint(
     const int *__restrict__ signs,       // [R]
     const int *__restrict__ system_idxs, // [R]
     unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ u) {
 
   const auto r_idx = blockDim.x * blockIdx.x + threadIdx.x;
 
@@ -136,7 +140,8 @@ void __global__ k_chiral_bond_restraint(
     return;
   }
 
-  const int coord_offset = system_idxs[r_idx] * N;
+  const int system_idx = system_idxs[r_idx];
+  const int coord_offset = system_idx * N;
 
   const int x0_idx = idxs[r_idx * 4 + 0] + coord_offset;
   const int x1_idx = idxs[r_idx * 4 + 1] + coord_offset;
@@ -166,11 +171,15 @@ void __global__ k_chiral_bond_restraint(
 
   torsion_vol_and_grad(x0, x1, x2, x3, vol, x0_grad, x1_grad, x2_grad, x3_grad);
 
-  // Always set the energies to avoid having to memset
+  // Accumulate directly into the per-system energy slot (zeroed by
+  // execute_device before launch); int95_t accumulation is exact, so this
+  // is bit-identical to the old per-restraint buffer + reduction. The
+  // FLOAT_TO_FIXED_BONDED conversion is preserved exactly.
   if (COMPUTE_U) {
-    u[r_idx] = sign * vol > 0
-                   ? FLOAT_TO_FIXED_BONDED<RealType>(k_restr * vol * vol)
-                   : 0;
+    atomicSplit(&u[system_idx],
+                sign * vol > 0
+                    ? FLOAT_TO_FIXED_BONDED<RealType>(k_restr * vol * vol)
+                    : 0);
   }
 
   if (k_restr == 0) {

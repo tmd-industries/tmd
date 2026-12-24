@@ -28,7 +28,6 @@ ChiralAtomRestraint<RealType>::ChiralAtomRestraint(
     const int num_systems, const int num_atoms, const std::vector<int> &idxs,
     const std::vector<int> &system_idxs)
     : num_systems_(num_systems), num_atoms_(num_atoms), R_(idxs.size() / 4),
-      nrg_accum_(num_systems_, R_),
       kernel_ptrs_({// enumerate over every possible kernel combination
                     // U: Compute U
                     // X: Compute DU_DX
@@ -50,7 +49,6 @@ ChiralAtomRestraint<RealType>::ChiralAtomRestraint(
   gpuErrchk(cudaMemcpy(d_idxs_, &idxs[0], R_ * 4 * sizeof(*d_idxs_),
                        cudaMemcpyHostToDevice));
 
-  cudaSafeMalloc(&d_u_buffer_, R_ * sizeof(*d_u_buffer_));
   cudaSafeMalloc(&d_system_idxs_, R_ * sizeof(*d_system_idxs_));
 
   gpuErrchk(cudaMemcpy(d_system_idxs_, &system_idxs[0],
@@ -61,14 +59,13 @@ template <typename RealType>
 ChiralAtomRestraint<RealType>::~ChiralAtomRestraint() {
   gpuErrchk(cudaFree(d_idxs_));
   gpuErrchk(cudaFree(d_system_idxs_));
-  gpuErrchk(cudaFree(d_u_buffer_));
 };
 
 template <typename RealType>
 void ChiralAtomRestraint<RealType>::execute_device(
     const int batches, const int N, const int P, const RealType *d_x,
     const RealType *d_p, const RealType *d_box, unsigned long long *d_du_dx,
-    unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream) {
+    unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream) {
 
   if (N != num_atoms_) {
     throw std::runtime_error("N != num_atoms_");
@@ -77,6 +74,14 @@ void ChiralAtomRestraint<RealType>::execute_device(
     throw std::runtime_error(
         "ChiralAtomRestraint::execute_device(): expected P == R, got P=" +
         std::to_string(P) + ", R=" + std::to_string(R_));
+  }
+
+  if (d_u) {
+    // The kernel accumulates term energies directly into d_u[system_idx]
+    // with atomicSplit, so the output region must start at zero. Zeroing
+    // here (rather than only when there are restraints) also gives the "no
+    // restraints -> zero energy" semantics the old reduction produced.
+    gpuErrchk(cudaMemsetAsync(d_u, 0, num_systems_ * sizeof(*d_u), stream));
   }
 
   if (R_ > 0) {
@@ -90,12 +95,8 @@ void ChiralAtomRestraint<RealType>::execute_device(
 
     kernel_ptrs_[kernel_idx]<<<blocks, tpb, 0, stream>>>(
         num_atoms_, R_, d_x, d_p, d_idxs_, d_system_idxs_, d_du_dx, d_du_dp,
-        d_u == nullptr ? nullptr : d_u_buffer_);
+        d_u);
     gpuErrchk(cudaPeekAtLastError());
-
-    if (d_u) {
-      nrg_accum_.sum_device(R_, d_u_buffer_, d_system_idxs_, d_u, stream);
-    }
   }
 };
 

@@ -17,6 +17,7 @@
 #pragma once
 
 #include "bound_potential.hpp"
+#include "fixed_point.hpp"
 #include "stream_manager.hpp"
 #include <memory>
 #include <vector>
@@ -35,7 +36,7 @@ public:
       const int num_systems,
       std::vector<std::shared_ptr<BoundPotential<RealType>>> &bps, const int N,
       const RealType *d_x, const RealType *d_box, unsigned long long *d_du_dx,
-      unsigned long long *d_du_dp, __int128 *d_u, cudaStream_t stream);
+      unsigned long long *d_du_dp, int95_t *d_u, cudaStream_t stream);
 
 private:
   StreamManager manager_;

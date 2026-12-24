@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include "energy_accum.hpp"
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include <array>
 #include <vector>
@@ -32,7 +32,7 @@ class ChiralAtomRestraint : public Potential<RealType> {
                                    const int *__restrict__ system_idxs,
                                    unsigned long long *__restrict__ du_dx,
                                    unsigned long long *__restrict__ du_dp,
-                                   __int128 *__restrict__ u_buffer);
+                                   int95_t *__restrict__ u_buffer);
 
 private:
   const int num_systems_;
@@ -40,9 +40,6 @@ private:
   const int R_;
   int *d_idxs_;
   int *d_system_idxs_; // Which system idx each restraint is associated with
-  __int128 *d_u_buffer_;
-
-  EnergyAccumulator nrg_accum_;
 
   std::array<k_chiral_atom_fn, 8> kernel_ptrs_;
 
@@ -57,7 +54,7 @@ public:
                               const RealType *d_x, const RealType *d_p,
                               const RealType *d_box,
                               unsigned long long *d_du_dx, // buffered
-                              unsigned long long *d_du_dp, __int128 *d_u,
+                              unsigned long long *d_du_dp, int95_t *d_u,
                               cudaStream_t stream) override;
 
   virtual int num_systems() const override;

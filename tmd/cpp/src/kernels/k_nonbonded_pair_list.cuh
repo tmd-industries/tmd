@@ -42,7 +42,7 @@ void __global__ k_nonbonded_pair_list(
     const int *__restrict__ system_idxs, // [M]
     const RealType *__restrict__ scales, // [M]
     const RealType cutoff, unsigned long long *__restrict__ du_dx,
-    unsigned long long *__restrict__ du_dp, __int128 *__restrict__ u_buffer) {
+    unsigned long long *__restrict__ du_dp, int95_t *__restrict__ d_u) {
   // (ytz): oddly enough the order of atom_i and atom_j
   // seem to not matter. I think this is because distance calculations
   // are bitwise identical in both dij(i, j) and dij(j, i) . However we
@@ -216,13 +216,17 @@ void __global__ k_nonbonded_pair_list(
       accumulate<Negated>(du_dp + w_param_idx_j, g_wj);
     }
   }
-  // Always accumulate into the energy buffers even if there is no interaction
-  // to ensure buffer is zeroed out, avoids having to memset every call
+  // Accumulate directly into the per-system energy slot with atomicSplit
+  // (zeroed by execute_device before launch). The negation ordering is
+  // preserved exactly: negate the fixed-point value, not the float, so the
+  // exclusions cancel bitwise against the interaction-group kernel.
+  // int95_t accumulation is exact, so pairs outside the cutoff (u == 0)
+  // contribute nothing, matching the old always-write zero semantics.
   if (COMPUTE_U) {
     // Do not do `FLOAT_TO_FIXED_ENERGY(Negated ? -u : u)` as that can produce a
     // positive fixed point value
-    u_buffer[pair_idx] = Negated ? -FLOAT_TO_FIXED_ENERGY<RealType>(u)
-                                 : FLOAT_TO_FIXED_ENERGY<RealType>(u);
+    atomicSplit(&d_u[system_idx], Negated ? -FLOAT_TO_FIXED_ENERGY<RealType>(u)
+                                          : FLOAT_TO_FIXED_ENERGY<RealType>(u));
   }
 }
 

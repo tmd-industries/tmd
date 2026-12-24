@@ -15,6 +15,7 @@
 // implements a runner for running potentials from python
 #pragma once
 
+#include "fixed_point.hpp"
 #include "potential.hpp"
 #include "stream_manager.hpp"
 #include <memory>
@@ -35,13 +36,13 @@ public:
       const int N, const std::vector<int> &param_sizes,
       const std::vector<std::shared_ptr<Potential<RealType>>> &pots,
       const RealType *h_x, const RealType *h_params, const RealType *h_box,
-      unsigned long long *h_du_dx, unsigned long long *h_du_dp, __int128 *h_u);
+      unsigned long long *h_du_dx, unsigned long long *h_du_dp, int95_t *h_u);
 
   void execute_potentials_device(
       const int N, const std::vector<int> &param_sizes,
       const std::vector<std::shared_ptr<Potential<RealType>>> &pots,
       const RealType *d_x, const RealType *d_params, const RealType *d_box,
-      unsigned long long *d_du_dx, unsigned long long *d_du_dp, __int128 *d_u,
+      unsigned long long *d_du_dx, unsigned long long *d_du_dp, int95_t *d_u,
       cudaStream_t stream);
 
   void du_dp_fixed_to_float(
@@ -56,7 +57,7 @@ public:
       const unsigned int *params_batch_idxs,
       const std::vector<std::shared_ptr<Potential<RealType>>> &pots,
       const RealType *h_x, const RealType *h_params, const RealType *h_box,
-      unsigned long long *h_du_dx, unsigned long long *h_du_dp, __int128 *h_u);
+      unsigned long long *h_du_dx, unsigned long long *h_du_dp, int95_t *h_u);
 
   int get_total_num_params(const std::vector<int> &param_sizes) const;
 

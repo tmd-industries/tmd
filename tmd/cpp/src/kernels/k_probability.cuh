@@ -13,6 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "../fixed_point.hpp"
 #include "k_logsumexp.cuh"
 #include <cmath>
 
@@ -20,11 +21,11 @@ namespace tmd {
 
 template <typename RealType>
 void __global__ k_compute_log_weights_from_energies(
-    const int N, const RealType beta, const __int128 *__restrict__ energies,
+    const int N, const RealType beta, const int95_t *__restrict__ energies,
     RealType *log_probabilities) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
-  __int128 energy;
+  int95_t energy;
   while (idx < N) {
     energy = energies[idx];
     // If the energy is invalid, set the log probability to inf

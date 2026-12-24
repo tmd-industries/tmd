@@ -16,6 +16,7 @@
 #pragma once
 
 #include "device_buffer.hpp"
+#include "fixed_point.hpp"
 #include "mover.hpp"
 #include "nonbonded_mol_energy.hpp"
 #include "pinned_host_buffer.hpp"
@@ -64,8 +65,8 @@ protected:
   // Buffer for evaluating moves without touching the original coords
   DeviceBuffer<RealType> d_intermediate_coords_; // [batch_size_, mol_size_, 3]
   DeviceBuffer<RealType> d_params_;              // [N, PARAMS_PER_ATOM]
-  DeviceBuffer<__int128> d_before_mol_energy_buffer_; // [num_target_mols_]
-  DeviceBuffer<__int128>
+  DeviceBuffer<int95_t> d_before_mol_energy_buffer_; // [num_target_mols_]
+  DeviceBuffer<int95_t>
       d_proposal_mol_energy_buffer_; // [batch_size, num_target_mols_]
   DeviceBuffer<RealType>
       d_sample_per_atom_energy_buffer_;         // [batch_size_, mol_size_ * N]
@@ -92,9 +93,6 @@ protected:
   DeviceBuffer<size_t> d_num_accepted_;    // [num_systems]
   DeviceBuffer<int> d_target_mol_atoms_;   // [batch_size_, mol_size_]
   DeviceBuffer<int> d_target_mol_offsets_; // [num_target_mols + 1]
-  DeviceBuffer<__int128>
-      d_intermediate_sample_weights_; // [batch_size,
-                                      // num_intermediates_per_reduce_]
   DeviceBuffer<RealType>
       d_sample_noise_; // Noise to use for selecting molecules
   DeviceBuffer<RealType>

@@ -31,7 +31,7 @@ void StreamedPotentialRunner<RealType>::execute_potentials(
     const RealType *d_x,   // [num_systems, N, 3]
     const RealType *d_box, // [num_systems, 3, 3]
     unsigned long long *d_du_dx, unsigned long long *d_du_dp,
-    __int128 *d_u, // [num_systems, bps.size()]
+    int95_t *d_u, // [num_systems, bps.size()]
     cudaStream_t stream) {
 
   manager_.record_master_event(stream);

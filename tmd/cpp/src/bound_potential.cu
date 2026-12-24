@@ -33,7 +33,7 @@ BoundPotential<RealType>::BoundPotential(
 template <typename RealType>
 void BoundPotential<RealType>::execute_device(
     const int batches, const int N, const RealType *d_x, const RealType *d_box,
-    unsigned long long *d_du_dx, unsigned long long *d_du_dp, __int128 *d_u,
+    unsigned long long *d_du_dx, unsigned long long *d_du_dp, int95_t *d_u,
     cudaStream_t stream) {
   this->potential->execute_device(batches, N, this->size, d_x,
                                   this->size > 0 ? this->d_p.data : nullptr,
@@ -51,7 +51,7 @@ void BoundPotential<RealType>::execute_batch_host(
     const RealType *h_x,         // [coord_batch_size, N, 3]
     const RealType *h_box,       // [coord_batch_size, 3, 3]
     unsigned long long *h_du_dx, // [coord_batch_size, N, 3]
-    __int128 *h_u                // [coord_batch_size]
+    int95_t *h_u                 // [coord_batch_size]
 ) {
   const int D = 3;
   DeviceBuffer<RealType> d_box(coord_batch_size * D * D);
@@ -61,7 +61,7 @@ void BoundPotential<RealType>::execute_batch_host(
   d_x_buffer.copy_from(h_x);
 
   DeviceBuffer<unsigned long long> d_du_dx_buffer;
-  DeviceBuffer<__int128> d_u_buffer;
+  DeviceBuffer<int95_t> d_u_buffer;
 
   const int total_executions = coord_batch_size;
 
@@ -104,7 +104,7 @@ void BoundPotential<RealType>::execute_host(
     const RealType *h_x,         // [batches, N,3]
     const RealType *h_box,       // [batches, 3, 3]
     unsigned long long *h_du_dx, // [batches, N, 3]
-    __int128 *h_u                // [batches]
+    int95_t *h_u                 // [batches]
 ) {
 
   const int D = 3;
@@ -116,7 +116,7 @@ void BoundPotential<RealType>::execute_host(
   d_box.copy_from(h_box);
 
   DeviceBuffer<unsigned long long> d_du_dx;
-  DeviceBuffer<__int128> d_u;
+  DeviceBuffer<int95_t> d_u;
 
   cudaStream_t stream = static_cast<cudaStream_t>(0);
   // very important that these are initialized to zero since the kernels
