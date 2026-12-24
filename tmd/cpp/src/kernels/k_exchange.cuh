@@ -115,11 +115,11 @@ void __global__ k_store_exchange_move(
     const int *__restrict__ segment_offsets,       // [batch_size + 1]
     const RealType *__restrict__ moved_coords,     // [num_atoms_in_each_mol, 3]
     RealType *__restrict__ dest_coords,            // [N, 3]
-    int95_t *__restrict__ before_energies,        // [num_target_mols]
+    int95_t *__restrict__ before_energies,         // [num_target_mols]
     int95_t *__restrict__ after_energies, // [batch_size, num_target_mols]
-    int *__restrict__ rand_offset,         // [1]
-    int *__restrict__ inner_flags,         // [num_target_mols] or nullptr
-    size_t *__restrict__ num_accepted      // [1]
+    int *__restrict__ rand_offset,        // [1]
+    int *__restrict__ inner_flags,        // [num_target_mols] or nullptr
+    size_t *__restrict__ num_accepted     // [1]
 );
 
 template <typename RealType>
@@ -154,10 +154,10 @@ void __global__ k_adjust_energies(
 // samples[b]] so `k_set_sampled_energy_block` can accumulate the sampled mol
 // energy directly into them. The whole proposal buffer cannot be zeroed
 // because the other slots hold the adjusted energies from k_adjust_energies.
-void __global__ k_zero_sampled_energy_slots(
-    const int batch_size, const int num_energies,
-    const int *__restrict__ samples, // [batch_size]
-    int95_t *__restrict__ mol_energies);
+void __global__
+k_zero_sampled_energy_slots(const int batch_size, const int num_energies,
+                            const int *__restrict__ samples, // [batch_size]
+                            int95_t *__restrict__ mol_energies);
 
 // Accumulates the energy of the sampled mol of each batch directly into
 // mol_energies[b * num_energies + samples[b]] via atomicSplit. The target

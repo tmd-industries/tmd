@@ -57,9 +57,9 @@ NonbondedMolEnergyPotential<RealType>::NonbondedMolEnergyPotential(
 template <typename RealType>
 void NonbondedMolEnergyPotential<RealType>::mol_energies_device(
     const int N, const int target_mols,
-    const RealType *d_coords,    // [N, 3]
-    const RealType *d_params,    // [N, PARAMS_PER_ATOM]
-    const RealType *d_box,       // [3, 3]
+    const RealType *d_coords,   // [N, 3]
+    const RealType *d_params,   // [N, PARAMS_PER_ATOM]
+    const RealType *d_box,      // [3, 3]
     int95_t *d_output_energies, // [target_mols]
     cudaStream_t stream) {
   if (N != N_) {

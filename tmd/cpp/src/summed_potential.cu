@@ -98,8 +98,8 @@ void SummedPotential<RealType>::execute_device(
     // Sum the per-potential energies (one slot each in d_u_buffer_) into
     // d_u[0]. WRITE semantics, matching the old EnergyAccumulator::sum_device
     // behavior; int95_t addition is exact so the summation order is free.
-    k_sum_energy_into_systems<RealType><<<1, 1, 0, stream>>>(
-        1, potentials_.size(), 1, d_u_buffer_.data, d_u);
+    k_sum_energy_into_systems<RealType>
+        <<<1, 1, 0, stream>>>(1, potentials_.size(), 1, d_u_buffer_.data, d_u);
     gpuErrchk(cudaPeekAtLastError());
   }
 };

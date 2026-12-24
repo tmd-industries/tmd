@@ -231,12 +231,11 @@ void MonteCarloBarostat<RealType>::move(const int num_systems, const int N,
   // laid out as [potential i][system s] with row stride num_systems_. WRITE
   // semantics, matching the old EnergyAccumulator::sum_device behavior;
   // int95_t addition is exact so the summation order is free.
-  k_sum_energy_into_systems<RealType><<<ceil_divide(
-                                             this->num_systems_,
-                                             DEFAULT_THREADS_PER_BLOCK),
-                                         DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
-      this->num_systems_, bps_.size(), this->num_systems_, d_u_buffer_,
-      d_init_u_);
+  k_sum_energy_into_systems<RealType>
+      <<<ceil_divide(this->num_systems_, DEFAULT_THREADS_PER_BLOCK),
+         DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
+          this->num_systems_, bps_.size(), this->num_systems_, d_u_buffer_,
+          d_init_u_);
   gpuErrchk(cudaPeekAtLastError());
 
   this->propose_move(N, d_x, d_box, stream);
@@ -245,12 +244,11 @@ void MonteCarloBarostat<RealType>::move(const int num_systems, const int N,
                              d_box_proposed_, nullptr, nullptr,
                              d_u_proposed_buffer_, stream);
 
-  k_sum_energy_into_systems<RealType><<<ceil_divide(
-                                             this->num_systems_,
-                                             DEFAULT_THREADS_PER_BLOCK),
-                                         DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
-      this->num_systems_, bps_.size(), this->num_systems_, d_u_proposed_buffer_,
-      d_final_u_);
+  k_sum_energy_into_systems<RealType>
+      <<<ceil_divide(this->num_systems_, DEFAULT_THREADS_PER_BLOCK),
+         DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
+          this->num_systems_, bps_.size(), this->num_systems_,
+          d_u_proposed_buffer_, d_final_u_);
   gpuErrchk(cudaPeekAtLastError());
 
   this->decide_move(N, d_x, d_box, stream);

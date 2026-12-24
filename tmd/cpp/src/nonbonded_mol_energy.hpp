@@ -45,16 +45,16 @@ public:
   ~NonbondedMolEnergyPotential() {};
 
   void mol_energies_device(const int N, const int target_mols,
-                           const RealType *d_coords,    // [N, 3]
-                           const RealType *d_params,    // [N, PARAMS_PER_ATOM]
-                           const RealType *d_box,       // [3, 3]
+                           const RealType *d_coords,   // [N, 3]
+                           const RealType *d_params,   // [N, PARAMS_PER_ATOM]
+                           const RealType *d_box,      // [3, 3]
                            int95_t *d_output_energies, // [target_mols]
                            cudaStream_t stream);
 
   std::vector<int95_t> mol_energies_host(const int N, const int P,
-                                          const RealType *h_coords,
-                                          const RealType *h_params,
-                                          const RealType *h_box);
+                                         const RealType *h_coords,
+                                         const RealType *h_params,
+                                         const RealType *h_box);
 };
 
 } // namespace tmd

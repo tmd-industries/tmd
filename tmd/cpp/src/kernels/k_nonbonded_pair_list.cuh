@@ -225,9 +225,8 @@ void __global__ k_nonbonded_pair_list(
   if (COMPUTE_U) {
     // Do not do `FLOAT_TO_FIXED_ENERGY(Negated ? -u : u)` as that can produce a
     // positive fixed point value
-    atomicSplit(&d_u[system_idx],
-                Negated ? -FLOAT_TO_FIXED_ENERGY<RealType>(u)
-                        : FLOAT_TO_FIXED_ENERGY<RealType>(u));
+    atomicSplit(&d_u[system_idx], Negated ? -FLOAT_TO_FIXED_ENERGY<RealType>(u)
+                                          : FLOAT_TO_FIXED_ENERGY<RealType>(u));
   }
 }
 

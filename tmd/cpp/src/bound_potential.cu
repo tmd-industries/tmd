@@ -51,7 +51,7 @@ void BoundPotential<RealType>::execute_batch_host(
     const RealType *h_x,         // [coord_batch_size, N, 3]
     const RealType *h_box,       // [coord_batch_size, 3, 3]
     unsigned long long *h_du_dx, // [coord_batch_size, N, 3]
-    int95_t *h_u                // [coord_batch_size]
+    int95_t *h_u                 // [coord_batch_size]
 ) {
   const int D = 3;
   DeviceBuffer<RealType> d_box(coord_batch_size * D * D);
@@ -104,7 +104,7 @@ void BoundPotential<RealType>::execute_host(
     const RealType *h_x,         // [batches, N,3]
     const RealType *h_box,       // [batches, 3, 3]
     unsigned long long *h_du_dx, // [batches, N, 3]
-    int95_t *h_u                // [batches]
+    int95_t *h_u                 // [batches]
 ) {
 
   const int D = 3;

@@ -402,9 +402,10 @@ void BDExchangeMove<RealType>::compute_incremental_log_weights_device(
 
   // Zero the sampled mol slots (they hold the invalid adjusted values),
   // then accumulate the correct sampled mol energy directly into them
-  k_zero_sampled_energy_slots<<<ceil_divide(batch_size_, tpb), tpb, 0, stream>>>(
-      batch_size_, num_target_mols_, d_samples_.data,
-      d_proposal_mol_energy_buffer_.data);
+  k_zero_sampled_energy_slots<<<ceil_divide(batch_size_, tpb), tpb, 0,
+                                stream>>>(batch_size_, num_target_mols_,
+                                          d_samples_.data,
+                                          d_proposal_mol_energy_buffer_.data);
   gpuErrchk(cudaPeekAtLastError());
 
   k_set_sampled_energy_block<RealType, WEIGHT_THREADS_PER_BLOCK>

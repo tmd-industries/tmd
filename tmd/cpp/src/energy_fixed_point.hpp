@@ -58,7 +58,8 @@ static_assert(sizeof(int95_t) == 16 && alignof(int95_t) == 8,
 // long long (strictly-defined two's-complement wrap) and y is
 // accumulated in long long, so neither can hit signed-overflow UB;
 // the semantics are identical to stormm's signed expression.
-__host__ __device__ __forceinline__ int95_t operator+(const int95_t a, const int95_t b) {
+__host__ __device__ __forceinline__ int95_t operator+(const int95_t a,
+                                                      const int95_t b) {
   const unsigned long long ux = static_cast<unsigned long long>(a.x);
   const unsigned long long ub = static_cast<unsigned long long>(b.x);
   const unsigned long long sx = ux + ub;
@@ -74,7 +75,8 @@ __host__ __device__ __forceinline__ int95_t operator+(const int95_t a, const int
   return result;
 }
 
-__host__ __device__ __forceinline__ int95_t &operator+=(int95_t &a, const int95_t b) {
+__host__ __device__ __forceinline__ int95_t &operator+=(int95_t &a,
+                                                        const int95_t b) {
   a = a + b;
   return a;
 }
@@ -92,22 +94,26 @@ __host__ __device__ __forceinline__ int95_t operator-(const int95_t a) {
   return result;
 }
 
-__host__ __device__ __forceinline__ int95_t operator-(const int95_t a, const int95_t b) {
+__host__ __device__ __forceinline__ int95_t operator-(const int95_t a,
+                                                      const int95_t b) {
   return a + (-b);
 }
 
-__host__ __device__ __forceinline__ int95_t &operator-=(int95_t &a, const int95_t b) {
+__host__ __device__ __forceinline__ int95_t &operator-=(int95_t &a,
+                                                        const int95_t b) {
   a = a - b;
   return a;
 }
 
 // Equality on the canonical (even-y) representation, which is unique per
 // value under the invariant.
-__host__ __device__ __forceinline__ bool operator==(const int95_t a, const int95_t b) {
+__host__ __device__ __forceinline__ bool operator==(const int95_t a,
+                                                    const int95_t b) {
   return a.x == b.x && a.y == b.y;
 }
 
-__host__ __device__ __forceinline__ bool operator!=(const int95_t a, const int95_t b) {
+__host__ __device__ __forceinline__ bool operator!=(const int95_t a,
+                                                    const int95_t b) {
   return !(a == b);
 }
 
@@ -127,7 +133,8 @@ __device__ __forceinline__ void atomicSplit(int95_t *slot, const int95_t ival) {
       atomicAdd(reinterpret_cast<unsigned long long *>(&slot->x), ut);
   const long long prim_old = static_cast<long long>(prim_old_ull);
   const long long prim_old_plus_x = static_cast<long long>(prim_old_ull + ut);
-  const bool flip = ((prim_old ^ prim_old_plus_x) < 0LL) && ((prim_old ^ ival.x) >= 0LL);
+  const bool flip =
+      ((prim_old ^ prim_old_plus_x) < 0LL) && ((prim_old ^ ival.x) >= 0LL);
   // long long intermediate, as in operator+: the +/-2 flip correction
   // cannot signed-overflow ival.y.
   const int ival_y = static_cast<int>(static_cast<long long>(ival.y) +

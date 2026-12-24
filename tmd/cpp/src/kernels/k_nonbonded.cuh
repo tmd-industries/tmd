@@ -445,8 +445,8 @@ void __global__ k_nonbonded_unified(
     int95_t *__restrict__ u // [num_systems], pre-zeroed by the caller
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
-                (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0 &&
-                THREADS_PER_BLOCK % WARP_SIZE == 0,
+                    (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0 &&
+                    THREADS_PER_BLOCK % WARP_SIZE == 0,
                 "THREADS_PER_BLOCK must be a power of two <= 256 and a "
                 "multiple of WARP_SIZE");
   // One warp total per warp, staged for the block-level pre-reduce below.
@@ -559,8 +559,7 @@ void __global__ k_nonbonded_unified(
     // bit-identical to one atomicSplit per thread. The output region is
     // pre-zeroed by the caller.
     energy_accumulator = warp_reduce_int95(energy_accumulator);
-    int95_t *partials =
-        reinterpret_cast<int95_t *>(partials_storage);
+    int95_t *partials = reinterpret_cast<int95_t *>(partials_storage);
     if (tile_offset == 0) {
       partials[threadIdx.x / WARP_SIZE] = energy_accumulator;
     }
@@ -568,8 +567,7 @@ void __global__ k_nonbonded_unified(
     if (threadIdx.x < WARP_SIZE) {
       constexpr int num_warps = THREADS_PER_BLOCK / WARP_SIZE;
       const int lane = static_cast<int>(threadIdx.x);
-      int95_t partial =
-          lane < num_warps ? partials[lane] : int95_t(0, 0);
+      int95_t partial = lane < num_warps ? partials[lane] : int95_t(0, 0);
       partial = warp_reduce_int95(partial);
       if (lane == 0 && partial != int95_t(0, 0)) {
         atomicSplit(&u[system_idx], partial);
@@ -589,7 +587,7 @@ void __global__ k_compute_nonbonded_target_atom_energies(
     const RealType *__restrict__ box,            // [3, 3],
     const RealType cutoff,
     int95_t *__restrict__ output_energies // [num_target_atoms], pre-zeroed
-                                           // by the caller
+                                          // by the caller
 ) {
   static_assert(THREADS_PER_BLOCK <= 256 &&
                 (THREADS_PER_BLOCK & (THREADS_PER_BLOCK - 1)) == 0);

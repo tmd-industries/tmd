@@ -71,7 +71,7 @@ void Potential<RealType>::execute_batch_host(
     const RealType *h_box,       // [coord_batch_size, 3, 3]
     unsigned long long *h_du_dx, // [coord_batch_size, param_batch_size, N, 3]
     unsigned long long *h_du_dp, // [coord_batch_size, param_batch_size, P]
-    int95_t *h_u                // [coord_batch_size, param_batch_size]
+    int95_t *h_u                 // [coord_batch_size, param_batch_size]
 ) {
   DeviceBuffer<RealType> d_p(param_batch_size * P);
   if (P > 0) {
@@ -149,7 +149,7 @@ void Potential<RealType>::execute_batch_sparse_host(
     const RealType *h_box,                 // [coords_size, 3, 3]
     unsigned long long *h_du_dx,           // [batch_size, N, 3]
     unsigned long long *h_du_dp,           // [batch_size, P]
-    int95_t *h_u                          // [batch_size]
+    int95_t *h_u                           // [batch_size]
 ) {
   DeviceBuffer<RealType> d_p(params_size * P);
   if (P > 0) {
@@ -218,7 +218,7 @@ void Potential<RealType>::execute_host(
     const RealType *h_box,       // [batches, 3, 3]
     unsigned long long *h_du_dx, // [batches, N,3]
     unsigned long long *h_du_dp, // [P]
-    int95_t *h_u                // [batches]
+    int95_t *h_u                 // [batches]
 ) {
 
   const int &D = Potential<RealType>::D;

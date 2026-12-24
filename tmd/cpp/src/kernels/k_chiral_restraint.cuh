@@ -70,11 +70,10 @@ void __global__ k_chiral_atom_restraint(
   // is bit-identical to the old per-restraint buffer + reduction. The
   // FLOAT_TO_FIXED_BONDED conversion is preserved exactly.
   if (COMPUTE_U) {
-    atomicSplit(
-        &u[system_idx],
-        vol > static_cast<RealType>(0.0)
-            ? FLOAT_TO_FIXED_BONDED<RealType>(k_restr * vol * vol)
-            : 0);
+    atomicSplit(&u[system_idx],
+                vol > static_cast<RealType>(0.0)
+                    ? FLOAT_TO_FIXED_BONDED<RealType>(k_restr * vol * vol)
+                    : 0);
   }
 
   if (k_restr == 0) {

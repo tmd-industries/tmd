@@ -85,14 +85,11 @@ void FanoutSummedPotential<RealType>::execute_device(
     // num_systems_ > 1, but every caller zeroes d_u first, so WRITE is
     // equivalent); int95_t addition is exact so the summation order is
     // free.
-    k_sum_energy_into_systems<RealType><<<ceil_divide(
-                                               num_systems_,
-                                               DEFAULT_THREADS_PER_BLOCK),
-                                           DEFAULT_THREADS_PER_BLOCK, 0,
-                                           stream>>>(num_systems_,
-                                                     potentials_.size(),
-                                                     num_systems_,
-                                                     d_u_buffer_.data, d_u);
+    k_sum_energy_into_systems<RealType>
+        <<<ceil_divide(num_systems_, DEFAULT_THREADS_PER_BLOCK),
+           DEFAULT_THREADS_PER_BLOCK, 0, stream>>>(
+            num_systems_, potentials_.size(), num_systems_, d_u_buffer_.data,
+            d_u);
     gpuErrchk(cudaPeekAtLastError());
   }
 };
