@@ -213,13 +213,15 @@ void Neighborlist<RealType>::build_nblist_device(
 
   const int D = 3;
   this->compute_block_bounds_device(N, D, d_coords, d_box, stream);
-  const int tpb = TILE_SIZE;
+  const int tpb = DEFAULT_THREADS_PER_BLOCK;
+  constexpr int num_warps = DEFAULT_THREADS_PER_BLOCK / WARP_SIZE;
   const int row_blocks = ceil_divide(
       *std::max_element(row_idx_counts_.begin(), row_idx_counts_.end()),
       WARP_SIZE);
   const int Y = this->Y();
 
-  dim3 dimGrid(row_blocks, Y, num_systems_); // block x, y, z dims
+  // blockIdx.x covers groups of num_warps row tiles; each warp handles one
+  dim3 dimGrid(ceil_divide(row_blocks, num_warps), Y, num_systems_);
 
   if (this->compute_upper_triangular()) {
     k_find_blocks_with_ixns<RealType, true><<<dimGrid, tpb, 0, stream>>>(
@@ -240,7 +242,8 @@ void Neighborlist<RealType>::build_nblist_device(
   }
   gpuErrchk(cudaPeekAtLastError());
 
-  dim3 compactGrid(row_blocks, num_systems_, 1);
+  // k_compact_trim_atoms uses 4 warps per block, one row block per warp.
+  dim3 compactGrid(ceil_divide(row_blocks, num_warps), num_systems_, 1);
 
   k_compact_trim_atoms<<<compactGrid, tpb, 0, stream>>>(
       num_systems_, N_, this->max_ixn_count(), Y, d_row_idx_counts_,
