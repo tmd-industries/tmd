@@ -183,9 +183,19 @@ void __global__ k_compact_trim_atoms(
     int *__restrict__ interactingTiles,
     unsigned int *__restrict__ interactingAtoms) {
 
-  // we can probably get away with using only 32 if we do some fancier remainder
-  // tricks, but this isn't a huge save
-  __shared__ int ixn_j_buffer[2 * WARP_SIZE];
+  const int indexInWarp = threadIdx.x & (WARP_SIZE - 1);
+  const int warp_id = threadIdx.x >> 5; // WARP_SIZE == 32
+  const int warpMask = (1 << indexInWarp) - 1;
+
+  // 4 warps per block; each warp handles one row block, with per-warp
+  // scratch (2 * WARP_SIZE entries) and per-warp flush slot.
+  constexpr int NUM_WARPS = 4;
+  __shared__ int ixn_j_buffer[NUM_WARPS * 2 * WARP_SIZE];
+  const int buf_base = warp_id * 2 * WARP_SIZE;
+  ixn_j_buffer[buf_base + indexInWarp] = N;
+  ixn_j_buffer[buf_base + WARP_SIZE + indexInWarp] = N;
+
+  __shared__ volatile int sync_start[NUM_WARPS];
 
   const int system_idx = blockIdx.y;
   if (system_idx >= num_systems) {
@@ -200,24 +210,18 @@ void __global__ k_compact_trim_atoms(
   const int max_row_block =
       ceil_divide(system_row_counts[system_idx], WARP_SIZE);
 
-  ixn_j_buffer[threadIdx.x] = N;
-  ixn_j_buffer[WARP_SIZE + threadIdx.x] = N;
-
-  const int indexInWarp = threadIdx.x % WARP_SIZE;
-  const int warpMask = (1 << indexInWarp) - 1;
-  const int row_block_idx = blockIdx.x;
+  const int row_block_idx = blockIdx.x * NUM_WARPS + warp_id;
   if (row_block_idx >= max_row_block) {
     return;
   }
 
-  __shared__ volatile int sync_start[1];
   int neighborsInBuffer = 0;
 
   for (int trim_block_idx = 0; trim_block_idx < Y; trim_block_idx++) {
 
     int atom_j_idx =
         trim_atoms[tile_offset * Y * WARP_SIZE + row_block_idx * Y * WARP_SIZE +
-                   trim_block_idx * WARP_SIZE + threadIdx.x];
+                   trim_block_idx * WARP_SIZE + indexInWarp];
 
     bool interacts = atom_j_idx < N;
 
@@ -228,23 +232,26 @@ void __global__ k_compact_trim_atoms(
       int index = neighborsInBuffer +
                   __popc(includeAtomFlags &
                          warpMask); // where to store this in shared memory
-      ixn_j_buffer[index] = atom_j_idx;
+      ixn_j_buffer[buf_base + index] = atom_j_idx;
     }
     neighborsInBuffer += __popc(includeAtomFlags);
 
     if (neighborsInBuffer > WARP_SIZE) {
       int tilesToStore = 1;
       if (indexInWarp == 0) {
-        *sync_start = atomicAdd(interactionCount + system_idx, tilesToStore);
+        sync_start[warp_id] =
+            atomicAdd(interactionCount + system_idx, tilesToStore);
       }
       __syncwarp();
-      interactingTiles[output_tile_offset + *sync_start] =
+      const int start = sync_start[warp_id];
+      interactingTiles[output_tile_offset + start] =
           row_block_idx; // IS THIS CORRECT? CONTESTED
-      interactingAtoms[interacting_atom_offset + *sync_start * WARP_SIZE +
-                       threadIdx.x] = ixn_j_buffer[threadIdx.x];
+      interactingAtoms[interacting_atom_offset + start * WARP_SIZE +
+                       indexInWarp] = ixn_j_buffer[buf_base + indexInWarp];
 
-      ixn_j_buffer[threadIdx.x] = ixn_j_buffer[WARP_SIZE + threadIdx.x];
-      ixn_j_buffer[WARP_SIZE + threadIdx.x] = N; // reset old values
+      ixn_j_buffer[buf_base + indexInWarp] =
+          ixn_j_buffer[buf_base + WARP_SIZE + indexInWarp];
+      ixn_j_buffer[buf_base + WARP_SIZE + indexInWarp] = N; // reset old values
       neighborsInBuffer -= WARP_SIZE;
     }
   }
@@ -252,21 +259,24 @@ void __global__ k_compact_trim_atoms(
   if (neighborsInBuffer > 0) {
     int tilesToStore = 1;
     if (indexInWarp == 0) {
-      *sync_start = atomicAdd(interactionCount + system_idx, tilesToStore);
+      sync_start[warp_id] =
+          atomicAdd(interactionCount + system_idx, tilesToStore);
     }
     __syncwarp();
-    interactingTiles[output_tile_offset + *sync_start] = row_block_idx;
-    interactingAtoms[interacting_atom_offset + *sync_start * WARP_SIZE +
-                     threadIdx.x] = ixn_j_buffer[threadIdx.x];
+    const int start = sync_start[warp_id];
+    interactingTiles[output_tile_offset + start] = row_block_idx;
+    interactingAtoms[interacting_atom_offset + start * WARP_SIZE +
+                     indexInWarp] = ixn_j_buffer[buf_base + indexInWarp];
   }
 }
 
 /*
 
 This is a simplified algorithm of find_interacting_blocks.cu from OpenMM.
-This is launched with a threadblock size of 32, (i.e. one warp).
+This is launched with 128 threads per block (4 warps); each warp handles
+one 32-atom row tile.
 
-Each block proceeds as follows:
+Each warp proceeds as follows:
 
 1. Loads its own row block (TILE_SIZE = 32 atoms).
 2. Compare the row block against TILE_SIZE = 32 other column blocks via bounding
@@ -326,50 +336,61 @@ void __global__ k_find_blocks_with_ixns(
     return;
   }
 
-  const int indexInWarp = threadIdx.x % WARP_SIZE;
+  const int indexInWarp = threadIdx.x & (WARP_SIZE - 1);
+  const int warp_id = threadIdx.x >> 5; // WARP_SIZE == 32
   const int warpMask = (1 << indexInWarp) - 1;
 
-  // we can probably get away with using only WARP_SIZE if we do some fancier
-  // remainder tricks, but this isn't a huge save
-  __shared__ int ixn_j_buffer[2 * WARP_SIZE];
+  // 4 warps per block; per-warp scratch (2 * WARP_SIZE entries) and
+  // per-warp flush slot.
+  constexpr int NUM_WARPS = 4;
+  __shared__ int ixn_j_buffer[NUM_WARPS * 2 * WARP_SIZE];
+  const int buf_base = warp_id * 2 * WARP_SIZE;
+  ixn_j_buffer[buf_base + indexInWarp] = N;
+  ixn_j_buffer[buf_base + WARP_SIZE + indexInWarp] = N;
 
-  // initialize
-  ixn_j_buffer[threadIdx.x] = N;
-  ixn_j_buffer[WARP_SIZE + threadIdx.x] = N;
-
-  __shared__ volatile int sync_start[1];
+  __shared__ volatile int sync_start[NUM_WARPS];
 
   const int NC = system_column_counts[system_idx];
   const int NR = system_row_counts[system_idx];
+  const int row_block_idx = blockIdx.x * NUM_WARPS + warp_id;
+  if (row_block_idx >= ceil_divide(NR, TILE_SIZE)) {
+    return;
+  }
   const int max_tiles = ceil_divide(N, WARP_SIZE);
   const int tile_offset = system_idx * max_tiles;
   const int output_tile_offset = tile_offset * max_tiles;
   // Offset into the interacting atoms
   const int interacting_atom_offset = system_idx * atom_buffer_size_per_system;
 
-  unsigned int row_i_idx = blockIdx.x * blockDim.x + threadIdx.x;
-  unsigned int atom_i_idx =
-      row_i_idx < NR ? row_idxs[system_idx * N + row_i_idx] : N;
+  const RealType *sys_coords = coords + system_idx * N * 3;
+  const RealType *col_bb_ctr_p = column_bb_ctr + tile_offset * 3;
+  const RealType *col_bb_ext_p = column_bb_ext + tile_offset * 3;
+  const RealType *row_bb_ctr_p = row_bb_ctr + tile_offset * 3;
+  const RealType *row_bb_ext_p = row_bb_ext + tile_offset * 3;
+  const unsigned int *sys_row_idxs = row_idxs + system_idx * N;
+  const unsigned int *sys_column_idxs = column_idxs + system_idx * N;
 
-  const int row_block_idx = blockIdx.x;
+  unsigned int row_i_idx = row_block_idx * TILE_SIZE + indexInWarp;
+  unsigned int atom_i_idx = row_i_idx < NR ? sys_row_idxs[row_i_idx] : N;
 
   // Retrieve the center coords of row's box and outer limits of row box.
-  RealType row_bb_ctr_x = row_bb_ctr[tile_offset * 3 + row_block_idx * 3 + 0];
-  RealType row_bb_ctr_y = row_bb_ctr[tile_offset * 3 + row_block_idx * 3 + 1];
-  RealType row_bb_ctr_z = row_bb_ctr[tile_offset * 3 + row_block_idx * 3 + 2];
+  RealType row_bb_ctr_x = row_bb_ctr_p[row_block_idx * 3 + 0];
+  RealType row_bb_ctr_y = row_bb_ctr_p[row_block_idx * 3 + 1];
+  RealType row_bb_ctr_z = row_bb_ctr_p[row_block_idx * 3 + 2];
 
-  RealType row_bb_ext_x = row_bb_ext[tile_offset * 3 + row_block_idx * 3 + 0];
-  RealType row_bb_ext_y = row_bb_ext[tile_offset * 3 + row_block_idx * 3 + 1];
-  RealType row_bb_ext_z = row_bb_ext[tile_offset * 3 + row_block_idx * 3 + 2];
+  RealType row_bb_ext_x = row_bb_ext_p[row_block_idx * 3 + 0];
+  RealType row_bb_ext_y = row_bb_ext_p[row_block_idx * 3 + 1];
+  RealType row_bb_ext_z = row_bb_ext_p[row_block_idx * 3 + 2];
 
   int neighborsInBuffer = 0;
 
-  RealType pos_i_x =
-      atom_i_idx < N ? coords[system_idx * N * 3 + atom_i_idx * 3 + 0] : 0;
-  RealType pos_i_y =
-      atom_i_idx < N ? coords[system_idx * N * 3 + atom_i_idx * 3 + 1] : 0;
-  RealType pos_i_z =
-      atom_i_idx < N ? coords[system_idx * N * 3 + atom_i_idx * 3 + 2] : 0;
+  RealType pos_i_x = atom_i_idx < N ? sys_coords[atom_i_idx * 3 + 0] : 0;
+  RealType pos_i_y = atom_i_idx < N ? sys_coords[atom_i_idx * 3 + 1] : 0;
+  RealType pos_i_z = atom_i_idx < N ? sys_coords[atom_i_idx * 3 + 2] : 0;
+  // Unshifted coords, for the row-atom vs. column-box test below.
+  const RealType orig_pos_i_x = pos_i_x;
+  const RealType orig_pos_i_y = pos_i_y;
+  const RealType orig_pos_i_z = pos_i_z;
 
   const int NUM_COL_BLOCKS = ceil_divide(NC, TILE_SIZE);
 
@@ -415,22 +436,22 @@ void __global__ k_find_blocks_with_ixns(
   bool include_col_block = (col_block_idx < NUM_COL_BLOCKS) &&
                            (!UPPER_TRIAG || col_block_idx >= row_block_idx);
 
+  RealType col_bb_ctr_x = 0;
+  RealType col_bb_ctr_y = 0;
+  RealType col_bb_ctr_z = 0;
+  RealType col_bb_ext_x = 0;
+  RealType col_bb_ext_y = 0;
+  RealType col_bb_ext_z = 0;
+
   if (include_col_block) {
-
     // Compute center of column box and extent coords.
-    RealType col_bb_ctr_x =
-        column_bb_ctr[tile_offset * 3 + col_block_idx * 3 + 0];
-    RealType col_bb_ctr_y =
-        column_bb_ctr[tile_offset * 3 + col_block_idx * 3 + 1];
-    RealType col_bb_ctr_z =
-        column_bb_ctr[tile_offset * 3 + col_block_idx * 3 + 2];
+    col_bb_ctr_x = col_bb_ctr_p[col_block_idx * 3 + 0];
+    col_bb_ctr_y = col_bb_ctr_p[col_block_idx * 3 + 1];
+    col_bb_ctr_z = col_bb_ctr_p[col_block_idx * 3 + 2];
 
-    RealType col_bb_ext_x =
-        column_bb_ext[tile_offset * 3 + col_block_idx * 3 + 0];
-    RealType col_bb_ext_y =
-        column_bb_ext[tile_offset * 3 + col_block_idx * 3 + 1];
-    RealType col_bb_ext_z =
-        column_bb_ext[tile_offset * 3 + col_block_idx * 3 + 2];
+    col_bb_ext_x = col_bb_ext_p[col_block_idx * 3 + 0];
+    col_bb_ext_y = col_bb_ext_p[col_block_idx * 3 + 1];
+    col_bb_ext_z = col_bb_ext_p[col_block_idx * 3 + 2];
 
     // Find delta between boxes
     RealType box_box_dx = row_bb_ctr_x - col_bb_ctr_x;
@@ -475,29 +496,21 @@ void __global__ k_find_blocks_with_ixns(
 
     int col_block = col_block_base + offset;
     int col_j_idx = col_block * WARP_SIZE +
-                    threadIdx.x; // each thread loads a different atom
-    int atom_j_idx =
-        col_j_idx < NC ? column_idxs[system_idx * N + col_j_idx] : N;
+                    indexInWarp; // each thread loads a different atom
+    int atom_j_idx = col_j_idx < NC ? sys_column_idxs[col_j_idx] : N;
 
-    // Compute overlap between column bounding box and row atom
-    RealType col_bb_ctr_x = column_bb_ctr[tile_offset * 3 + col_block * 3 + 0];
-    RealType col_bb_ctr_y = column_bb_ctr[tile_offset * 3 + col_block * 3 + 1];
-    RealType col_bb_ctr_z = column_bb_ctr[tile_offset * 3 + col_block * 3 + 2];
+    col_bb_ctr_x = col_bb_ctr_p[col_block * 3 + 0];
+    col_bb_ctr_y = col_bb_ctr_p[col_block * 3 + 1];
+    col_bb_ctr_z = col_bb_ctr_p[col_block * 3 + 2];
+    col_bb_ext_x = col_bb_ext_p[col_block * 3 + 0];
+    col_bb_ext_y = col_bb_ext_p[col_block * 3 + 1];
+    col_bb_ext_z = col_bb_ext_p[col_block * 3 + 2];
 
-    RealType col_bb_ext_x = column_bb_ext[tile_offset * 3 + col_block * 3 + 0];
-    RealType col_bb_ext_y = column_bb_ext[tile_offset * 3 + col_block * 3 + 1];
-    RealType col_bb_ext_z = column_bb_ext[tile_offset * 3 + col_block * 3 + 2];
-
-    // Don't use pos_i_* here, as might have been shifted to center of row box
-    RealType atom_box_dx =
-        (atom_i_idx < N ? coords[system_idx * N * 3 + atom_i_idx * 3 + 0] : 0) -
-        col_bb_ctr_x;
-    RealType atom_box_dy =
-        (atom_i_idx < N ? coords[system_idx * N * 3 + atom_i_idx * 3 + 1] : 0) -
-        col_bb_ctr_y;
-    RealType atom_box_dz =
-        (atom_i_idx < N ? coords[system_idx * N * 3 + atom_i_idx * 3 + 2] : 0) -
-        col_bb_ctr_z;
+    // Use the unshifted coords, as pos_i_* may have been shifted to
+    // center of the row box.
+    RealType atom_box_dx = orig_pos_i_x - col_bb_ctr_x;
+    RealType atom_box_dy = orig_pos_i_y - col_bb_ctr_y;
+    RealType atom_box_dz = orig_pos_i_z - col_bb_ctr_z;
 
     atom_box_dx -= bx * nearbyint(atom_box_dx * inv_bx);
     atom_box_dy -= by * nearbyint(atom_box_dy * inv_by);
@@ -533,12 +546,9 @@ void __global__ k_find_blocks_with_ixns(
     // s 0  0 0 0 0 0 0
     //   0  0 0 0 0 0 0
 
-    RealType pos_j_x =
-        atom_j_idx < N ? coords[system_idx * N * 3 + atom_j_idx * 3 + 0] : 0;
-    RealType pos_j_y =
-        atom_j_idx < N ? coords[system_idx * N * 3 + atom_j_idx * 3 + 1] : 0;
-    RealType pos_j_z =
-        atom_j_idx < N ? coords[system_idx * N * 3 + atom_j_idx * 3 + 2] : 0;
+    RealType pos_j_x = atom_j_idx < N ? sys_coords[atom_j_idx * 3 + 0] : 0;
+    RealType pos_j_y = atom_j_idx < N ? sys_coords[atom_j_idx * 3 + 1] : 0;
+    RealType pos_j_z = atom_j_idx < N ? sys_coords[atom_j_idx * 3 + 2] : 0;
 
     // Note: this optimization makes certain assumptions specific to local MD
     // when certain particles are frozen and likely does not do what we want in
@@ -623,12 +633,8 @@ void __global__ k_find_blocks_with_ixns(
         interacts |=
             half_dist < (static_cast<RealType>(0.5) * j_padded_cutoff_squared);
       }
-      includeAtomFlags = __ballot_sync(FULL_MASK, interacts);
-      // If all threads in the warp have found interactions, can terminate early
-      if (includeAtomFlags == FULL_MASK) {
-        break;
-      }
     }
+    includeAtomFlags = __ballot_sync(FULL_MASK, interacts);
 
     // Add any interacting atoms to the buffer.
     if (interacts) {
@@ -636,31 +642,35 @@ void __global__ k_find_blocks_with_ixns(
                   __popc(includeAtomFlags &
                          warpMask); // where to store this in shared memory
       // Indices can be at most 64
-      ixn_j_buffer[index] = atom_j_idx;
+      ixn_j_buffer[buf_base + index] = atom_j_idx;
     }
     neighborsInBuffer += __popc(includeAtomFlags);
 
     if (neighborsInBuffer > WARP_SIZE) {
       int tilesToStore = 1;
       if (indexInWarp == 0) {
-        *sync_start = atomicAdd(interactionCount + system_idx, tilesToStore);
+        sync_start[warp_id] =
+            atomicAdd(interactionCount + system_idx, tilesToStore);
       }
       __syncwarp();
-      interactingTiles[output_tile_offset + *sync_start] = row_block_idx;
+      const int start = sync_start[warp_id];
+      interactingTiles[output_tile_offset + start] = row_block_idx;
 
-      interactingAtoms[interacting_atom_offset + *sync_start * WARP_SIZE +
-                       threadIdx.x] = ixn_j_buffer[threadIdx.x];
+      interactingAtoms[interacting_atom_offset + start * WARP_SIZE +
+                       indexInWarp] = ixn_j_buffer[buf_base + indexInWarp];
 
-      ixn_j_buffer[threadIdx.x] = ixn_j_buffer[WARP_SIZE + threadIdx.x];
-      ixn_j_buffer[WARP_SIZE + threadIdx.x] = N; // reset old values
+      ixn_j_buffer[buf_base + indexInWarp] =
+          ixn_j_buffer[buf_base + WARP_SIZE + indexInWarp];
+      ixn_j_buffer[buf_base + WARP_SIZE + indexInWarp] = N; // reset old values
       neighborsInBuffer -= WARP_SIZE;
     }
   }
 
   // store trim
   const int Y = gridDim.y;
-  trim_atoms[tile_offset * Y * WARP_SIZE + blockIdx.x * Y * WARP_SIZE +
-             blockIdx.y * WARP_SIZE + threadIdx.x] = ixn_j_buffer[threadIdx.x];
+  trim_atoms[tile_offset * Y * WARP_SIZE + row_block_idx * Y * WARP_SIZE +
+             blockIdx.y * WARP_SIZE + indexInWarp] =
+      ixn_j_buffer[buf_base + indexInWarp];
 }
 
 } // namespace tmd
